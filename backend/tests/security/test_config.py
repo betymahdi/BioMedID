@@ -78,3 +78,43 @@ def test_for_testing_est_autonome():
     s = SecuritySettings.for_testing()
     assert len(s.active_key) == 32
     assert s.db_path == ":memory:"
+
+
+def test_secret_trop_court_refuse():
+    env = _env(SESSION_SECRET=base64.b64encode(b"court").decode())
+    with pytest.raises(ConfigurationError):
+        SecuritySettings.from_env(env)
+
+
+def test_duree_non_entiere_refusee():
+    env = _env(SESSION_TTL_SECONDS="pas-un-entier")
+    with pytest.raises(ConfigurationError):
+        SecuritySettings.from_env(env)
+
+
+def test_durees_personnalisees():
+    s = SecuritySettings.from_env(_env(NONCE_TTL_SECONDS="45", MAX_FAILED_ATTEMPTS="3"))
+    assert s.nonce_ttl_seconds == 45
+    assert s.max_failed_attempts == 3
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"keyring": {}},
+        {"active_key_version": "absente"},
+        {"keyring": {"v1": b"trop court"}},
+        {"audit_hmac_key": b"court"},
+        {"session_secret": b"court"},
+    ],
+)
+def test_post_init_rejette_les_parametres_invalides(kwargs):
+    base = {
+        "keyring": {"v1": b"A" * 32},
+        "active_key_version": "v1",
+        "audit_hmac_key": b"B" * 32,
+        "session_secret": b"C" * 32,
+    }
+    base.update(kwargs)
+    with pytest.raises(ConfigurationError):
+        SecuritySettings(**base)
