@@ -1,0 +1,22 @@
+# Dépendances de la partie E2 (sécurité) — BioMed-ID
+# Installation : python -m pip install -r requirements-e2.txt
+# Ne concerne PAS les dépendances d'E3 (requirements-e3.txt) ni d'E1/E4.
+
+# Cryptographie (AES-256-GCM, HKDF)
+cryptography==50.0.2
+# Hachage de mots de passe argon2id
+argon2-cffi==25.1.0
+# TOTP (RFC 6238)
+pyotp==2.12.5
+# API / dépendances FastAPI et validation
+fastapi==0.162.2
+pydantic==2.13.4
+
+# Tests, couverture et client HTTP de test
+pytest==9.2.0
+pytest-cov==7.1.0
+httpx==0.28.1
+
+# Qualité et analyse statique de sécurité
+ruff==0.17.7
+bandit==1.9.4
