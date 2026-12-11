@@ -1,0 +1,66 @@
+.venv/
+data_local/
+__pycache__/
+.pytest_cache/
+*.pyc
+
+# Environnement Python
+.venv/
+venv/
+env/
+
+# Fichiers temporaires Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Datasets biométriques locaux
+data_local/
+datasets/
+data_private/
+
+# Données biométriques générées
+*.npy
+*.npz
+*.pkl
+*.pickle
+
+# Secrets et configurations locales
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+secrets/
+credentials/
+
+# Bases de données locales
+*.db
+*.sqlite
+*.sqlite3
+
+# Logs et fichiers temporaires
+*.log
+logs/
+tmp/
+temp/
+
+# Sauvegardes de code non utilisées
+backend/app/fusion/service_c.py
+backend/app/fusion/service_c2.py
+backend/app/fusion/api_response_c.py
+
+# Fichiers temporaires d'évaluation
+evaluation/results/unit_tests.txt
+
+# Fichiers système / éditeur
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+backend/tests/test_api_response_c.py
+evaluation/results/
