@@ -36,7 +36,22 @@ Sur cette base, réappliqué/ajouté (branche `feat/usecase-final`) :
 | `data/README.md`, `docs/results/README.md` : source officielle, nature « B », capteurs par base, licence (« © 2001-2002 BioLab », aucune licence explicite) | Traçabilité des sources et conditions | `data/README.md`, `docs/results/README.md` | — |
 | `rapport.md` §8/§10/§11 + `rapport.pdf` : données en place, métriques « à mesurer » (torch/Python 3.12 absent), limites FVC « B » et fusion optimiste, citation ICPR 2002 | Évaluation = résultats réels uniquement | `docs/rapport.md`, `docs/rapport.pdf` | — |
 
-**Bloqueur connu :** `torch==2.2.2` n'a pas de wheel pour **Python 3.13** (seul présent) ; il faut **Python 3.12**. Sans lui, visage/fusion restent « à mesurer » (aucune valeur inventée).
+**Résolu (Python 3.12 installé) — évaluation réelle exécutée.** venv `py -3.12`,
+`torch==2.2.2`+`facenet-pytorch` installés (poids VGGFace2 `20180402-114759-vggface2.pt`
+récupérés via curl car l'`urllib` de Python échouait en TLS ; cache
+`~/.cache/torch/checkpoints/`). `matplotlib==3.9.4` ajouté au venv pour les figures
+(numpy re-épinglé à 1.26.4 ; `pip check` propre).
+
+- **Tests complets (visage compris) : 357 passés, 3 ignorés, 0 erreur.** Ignorés
+  (environnement, pas nos changements) : `test_real_face_integration` ×2 (jeu de
+  visages externe `data_local` absent), `frontend/tests/test_workflow` ×1
+  (Chromium/Playwright absent).
+- **Évaluation réelle** (`usecase_metrics.csv` + `eer_by_experiment.png` +
+  `rank1_by_experiment.png`) : graine 42, n_bits 256, **galerie 14 enrôlées + 6
+  non enrôlées**. Clé légitime : visage rang-1 = 1,00 (EER 0,003) ; mauvaise clé :
+  rang-1 ≈ 0 (EER ≈ 0,58) ; fusion rang-1 = 0,978. Intervalles bootstrap 95 %.
+  Résultats **indicatifs** (petite galerie chimérique, fusion optimiste).
+  `rapport.md`/`rapport.pdf` §10 mis à jour avec ces chiffres réels.
 
 ## Baseline initiale (avant portage)
 

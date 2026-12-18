@@ -28,11 +28,12 @@ l'hôpital**, puis binarisation), **chiffrés au repos** (AES-256-GCM). Un BioHa
 produit avec une clé n'est **pas comparable** à celui d'une autre clé :
 révocable, non ré-identifiable hors de l'hôpital.
 
-Les données réelles (LFW + FVC2002 échantillons « B ») et le manifeste chimérique
-(graine 42) sont **en place** ; le harnais d'évaluation, son protocole et ses
-intervalles bootstrap sont testés. Les métriques visage/fusion (FaceNet) exigent
-`torch==2.2.2` donc **Python 3.12** : indisponible dans l'environnement courant
-(Python 3.13), elles restent **« à mesurer »** (aucun chiffre inventé).
+L'évaluation a été **réellement mesurée** (Python 3.12, FaceNet, FVC2002 « B » +
+LFW, graine 42, galerie de 14 identités chimériques) : sous clé légitime le
+BioHash préserve la reconnaissance (visage rang-1 = 1,00), une mauvaise clé
+l'effondre (rang-1 ≈ 0), la fusion est forte (rang-1 ≈ 0,98). Résultats
+**indicatifs** (petite galerie chimérique) et présentés **avec intervalles
+bootstrap** ; aucun chiffre inventé (§10).
 
 ---
 
@@ -352,26 +353,52 @@ CSV + figures dans `docs/results/`.
 
 ### 10.2 Résultats réels
 
-Les **données réelles sont en place** : FVC2002 échantillons « B » (DB1_B–DB4_B)
-téléchargés et le manifeste chimérique (LFW + FVC) est construit avec graine 42.
-La **galerie réelle** (≈ 20 identités, plan principal DB1_B+DB2_B) et son
-avertissement sont écrits dans le CSV.
+Mesures **réelles** (Python 3.12, `torch==2.2.2` + `facenet-pytorch`, FVC2002
+échantillons « B » + LFW), **graine 42**, **n_bits 256**, **galerie de 14
+identités chimériques enrôlées + 6 non enrôlées** (plan principal DB1_B+DB2_B).
+Intervalles = **bootstrap percentile 95 %** (graine fixée). Source :
+`docs/results/usecase_metrics.csv` ; figures `eer_by_experiment.png` et
+`rank1_by_experiment.png`.
 
-**Métriques EER / rang-1 / FAR / FRR : « à mesurer ».** L'extraction visage
-(FaceNet) exige `torch==2.2.2` + `facenet-pytorch`, donc **Python 3.12** ;
-l'environnement courant n'a que Python 3.13 (pas de wheel `torch==2.2.2`). Tant
-que ce prérequis n'est pas satisfait, `run_usecase_eval.py` écrit un CSV où ces
-colonnes valent **« à mesurer »** — **aucune valeur n'est inventée**. La
-procédure complète est dans `data/README.md` et `docs/results/README.md`.
+> **Mise en garde.** Petite galerie (14 id.), **jeux chimériques** (visage LFW +
+> doigt FVC accolés), échantillons FVC « B » (10 doigts/base), capteurs
+> hétérogènes : **résultats indicatifs**, intervalles larges, **fusion
+> probablement optimiste**. Ne pas extrapoler à l'opérationnel.
 
-### 10.3 Ce qui est prouvé dès maintenant
+| Expérience | EER [IC 95 %] | rang-1 [IC 95 %] |
+|---|---|---|
+| visage — sans BioHash | **0,0004** [0,000–0,001] | **1,00** [1,00–1,00] |
+| visage — BioHash, clé légitime | **0,0033** [0,000–0,005] | **1,00** [1,00–1,00] |
+| visage — BioHash, **mauvaise clé** | **0,579** [0,499–0,655] | **0,019** [0,00–0,056] |
+| empreinte — sans BioHash | **0,296** [0,241–0,377] | **0,357** [0,262–0,464] |
+| empreinte — BioHash, clé légitime | **0,337** [0,270–0,402] | **0,333** [0,226–0,441] |
+| empreinte — BioHash, **mauvaise clé** | **0,505** [0,436–0,556] | **0,083** [0,036–0,143] |
+| fusion — sans BioHash | **0,021** [0,000–0,035] | **0,978** [0,935–1,00] |
+| fusion — BioHash, clé légitime | **0,026** [0,005–0,066] | **0,978** [0,935–1,00] |
+| fusion — BioHash, **mauvaise clé** | **0,574** [0,518–0,632] | **0,022** [0,00–0,065] |
 
-Les **calculs** de métriques et le **protocole** sont validés par des tests sur
-vecteurs **synthétiques étiquetés** : la **clé légitime** discrimine (rang-1
-élevé, genuine > impostor) ; la **mauvaise clé** **effondre** la reconnaissance
-(genuine ≈ impostor ≈ 0,5) ; la **fusion** combine les modalités. C'est la
-**propriété de sécurité du BioHash** qui est démontrée, pas une performance
-opérationnelle.
+Le scénario **clé compromise** reproduit exactement la clé légitime (témoin,
+mêmes scores attendus) : EER et rang-1 identiques à la ligne « clé légitime » ;
+il ne simule aucune attaque. Taux de rejet qualité : visage 0,158, empreinte 0,
+fusion 0,093.
+
+**Lecture.** (1) Sous **clé légitime**, le BioHash **préserve** la discrimination
+(visage EER ≈ 0,003 et rang-1 = 1,00, quasi identiques au sans-BioHash). (2) La
+**mauvaise clé effondre** la reconnaissance (EER ≈ 0,5–0,58, rang-1 ≈ 0–0,08) :
+c'est la **propriété de sécurité** (unlinkabilité/révocabilité) démontrée sur
+données réelles. (3) L'**empreinte seule** est faible (FingerCode simplifié +
+jeu chimérique + petite galerie), mais la **fusion** redresse fortement le
+rang-1 (0,978) — à lire avec la mise en garde ci-dessus.
+
+### 10.3 Robustesse du harnais
+
+Au-delà des mesures réelles ci-dessus, le **protocole** et les **calculs** de
+métriques sont aussi validés par des tests sur vecteurs **synthétiques
+étiquetés** (clé légitime qui discrimine, mauvaise clé qui effondre, fusion). La
+**propriété de sécurité du BioHash** est donc démontrée **deux fois** : sur jeu
+synthétique contrôlé **et** sur données réelles (§10.2). Ce qui reste indicatif
+n'est pas la propriété de sécurité mais la **performance opérationnelle**
+(petite galerie chimérique).
 
 ---
 

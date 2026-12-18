@@ -3,23 +3,29 @@
 Ce dossier reçoit les sorties de `evaluation/run_usecase_eval.py` :
 `usecase_metrics.csv` et les figures (`eer_by_experiment.png`, …).
 
-## État actuel : données en place, métriques **à mesurer**
+## État actuel : **mesuré** (données réelles)
 
-FVC2002 (échantillons **« B »**, DB1_B–DB4_B) est **téléchargé** et le
-**manifeste chimérique** (LFW + FVC, graine 42) est construit : la **taille de
-galerie réelle** (≈ 20 identités, plan principal) est écrite dans le CSV.
+`usecase_metrics.csv` + figures `eer_by_experiment.png` / `rank1_by_experiment.png`
+contiennent des **mesures réelles** : Python 3.12, `torch==2.2.2` +
+`facenet-pytorch`, FVC2002 échantillons « B » (DB1_B+DB2_B) + LFW, **graine 42**,
+**n_bits 256**, **galerie de 14 identités enrôlées + 6 non enrôlées**.
 
-Les métriques **EER / rang-1 / FAR / FRR** restent **« à mesurer »** : FaceNet
-exige `torch==2.2.2` + `facenet-pytorch`, donc **Python 3.12** (l'environnement
-courant n'a que Python 3.13, sans wheel `torch==2.2.2`). Aucune valeur n'est
-inventée ; les colonnes concernées valent littéralement « à mesurer ».
+Faits saillants (indicatifs — petite galerie chimérique) :
 
-Pour produire les **vrais** chiffres :
+- **visage, clé légitime** : EER 0,003, rang-1 **1,00** (le BioHash préserve) ;
+- **visage, mauvaise clé** : EER 0,579, rang-1 **0,019** (reconnaissance effondrée) ;
+- **fusion, clé légitime** : EER 0,026, rang-1 **0,978** ;
+- intervalles **bootstrap 95 %** dans les colonnes `*_ci_low/high`.
 
-1. installer **Python 3.12**, créer le venv, installer `requirements-e3.txt`
-   (`torch==2.2.2`, `facenet-pytorch`) ;
+Reproduire :
+
+1. **Python 3.12** + venv + `requirements-e3.txt` (`torch==2.2.2`, `facenet-pytorch`)
+   et `matplotlib` pour les figures ;
 2. `python scripts/prepare_data.py --seed 42` (plan principal DB1_B+DB2_B) ;
 3. `python evaluation/run_usecase_eval.py --seed 42 --n-bits 256`.
+
+Si `torch`/FaceNet manque, le script écrit un scaffold où tout vaut « à mesurer »
+(aucune valeur inventée).
 
 ## Plan d'expériences (12+ lignes)
 
