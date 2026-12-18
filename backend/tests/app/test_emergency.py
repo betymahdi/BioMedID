@@ -15,6 +15,7 @@ import pytest
 
 from backend.app.biohash.config import BioHashSettings
 from backend.app.db.base import open_app_db
+from backend.app.db.models import Patient
 from backend.app.emergency.service import (
     OUTCOME_CANDIDATE,
     OUTCOME_DISAGREEMENT,
@@ -23,6 +24,7 @@ from backend.app.emergency.service import (
 )
 from backend.app.enrollment.service import ConsentInput, EnrollmentService, SummaryInput
 from backend.app.security.access import SecurityServices
+from backend.app.security.authorizations import SummaryAccessError
 from backend.app.security.config import SecuritySettings
 from backend.app.security.db import open_security_db
 from backend.app.security.errors import InputValidationError, SearchNotAuthorizedError
@@ -175,6 +177,35 @@ def test_agent_non_designe_refuse(ctx):
             other, case_id="CASE_X", authorization_id=auth,
             query_captures={"face": _vec(512, 1), "fingerprint": _vec(640, 1001)},
             nonce="nx", timestamp=now, now=now)
+
+
+# --- Cohérence provenance : candidat dont le patient n'est plus ACTIF ---
+def test_candidat_patient_suspendu_retrograde_avant_provenance(ctx):
+    """État incohérent (patient suspendu mais référence encore active) : la
+    recherche doit **rétrograder en non concluant AVANT** d'écrire la provenance,
+    sinon l'accès résumé pourrait viser un candidat invalide."""
+    now = time.time()
+    pid = ctx.enroll(1, vital="allergie")
+    ctx.enroll(2)
+    ctx.enroll(3)
+    # Suspendre le patient sans toucher à sa référence biométrique (reste active).
+    with ctx.sf() as session:
+        patient = session.get(Patient, pid)
+        patient.status = "suspended"
+        session.commit()
+
+    auth = ctx.authorize("CASE_S", now=now)
+    res = ctx.emergency.run_emergency_search(
+        AGENT, case_id="CASE_S", authorization_id=auth,
+        query_captures=ctx.vectors[pid], nonce="ns", timestamp=now, now=now)
+    # Rétrogradé : aucun candidat, identité temporaire, non concluant.
+    assert res.candidate_id is None
+    assert res.decision == "inconclusive"
+    assert res.outcome == OUTCOME_INCONCLUSIVE
+    assert res.temporary_identity_id is not None
+    # Provenance cohérente : l'accès résumé est REFUSÉ (pas de candidat confirmé).
+    with pytest.raises(SummaryAccessError):
+        ctx.services.authz.request_summary_access(DOCTOR, "CASE_S", pid, reason="x", now=now)
 
 
 # --- Alternative non biométrique : saisie manuelle par le médecin ---

@@ -24,6 +24,7 @@ from backend.app.security.auth import AuthService
 from backend.app.security.authorizations import AuthorizationService
 from backend.app.security.config import SecuritySettings
 from backend.app.security.crypto import TemplateCrypto
+from backend.app.security.errors import InputValidationError
 from backend.app.security.models import Actor
 from backend.app.security.replay import ReplayGuard
 
@@ -128,6 +129,14 @@ def run_authorized_search(
     )
     candidate_id = result.get("candidate_id")
     decision = str(result.get("decision", "inconclusive"))
+    # 4bis. Rejet EXPLICITE d'une décision de moteur hors vocabulaire : la décision
+    #       1:N est binaire (`candidate`/`inconclusive`) ; la nuance (ambigu,
+    #       désaccord) passe par `reason_code`. On refuse tôt et clairement plutôt
+    #       que de laisser `record_search_result` échouer de façon incidente.
+    if decision not in {"candidate", "inconclusive"}:
+        raise InputValidationError(
+            f"Décision de moteur invalide : {decision!r} (attendu 'candidate' ou 'inconclusive')"
+        )
     # 5. Provenance (§3.d) : enregistrer côté serveur le résultat réellement
     #    obtenu, pour que l'accès résumé ne puisse viser qu'un candidat de CE
     #    dossier, consentant (présent dans la galerie active).

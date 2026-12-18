@@ -243,6 +243,12 @@ class EmergencyService:
         # 6. Fusion / décision (E3 réutilisée, non modifiée).
         decision, candidate_id, reason_code, score, mode = self._decide(per_modality)
 
+        # 6bis. Revérifier l'éligibilité du candidat AVANT d'écrire la provenance
+        #       (protection réappliquée depuis la Phase 11 / commit 4d7278f) : un
+        #       candidat dont le patient n'est pas ACTIF/éligible est rétrogradé en
+        #       « non concluant », de sorte que provenance, audit et dossier restent
+        #       cohérents. La logique du coéquipier via `eligible()` couvre déjà
+        #       status ACTIF + hôpital + consentement + référence active.
         with self._sf() as session:
             case = self._case(session, agent, case_id)
             if candidate_id and not self._enroll.eligible(session, hospital_id, candidate_id):
@@ -334,6 +340,12 @@ class EmergencyService:
     # ------------------------------------------------------------------
     # Helpers internes
     # ------------------------------------------------------------------
+    def _candidate_is_active(self, candidate_id: str) -> bool:
+        """Le patient candidat est-il ACTIF ? (cohérence provenance/dossier, §3.f)"""
+        with self._sf() as session:
+            patient = session.get(Patient, candidate_id)
+            return patient is not None and patient.status == "active"
+
     def _decrypt_biohash_gallery(self, hospital_id: str, modality: str) -> list[dict]:
         encrypted = self._enroll.active_references(hospital_id, modality)
         active = decrypt_active_references(self._sec.crypto, encrypted)

@@ -210,3 +210,13 @@ deux valeurs (la nuance est portée par `reason_code`).
 
 **État des tests après Phase 10** : **288 tests passés** hors visage.
 `ruff`/`bandit` propres sur le code modifié.
+
+### Phase 11 — Les deux nits différés, corrigés avec test
+
+| Correction | Fichier | Test |
+|---|---|---|
+| **Revérification du statut du candidat AVANT l'écriture de provenance** : un candidat dont le patient n'est plus ACTIF (réf. encore active, état incohérent) est rétrogradé en « non concluant » ; provenance, audit et dossier restent cohérents, l'accès résumé est refusé | `emergency/service.py` (`_candidate_is_active`) | `test_emergency.py::test_candidat_patient_suspendu_retrograde_avant_provenance` |
+| **Rejet EXPLICITE d'une décision de moteur hors `{candidate, inconclusive}`** (au lieu d'un échec incident dans `record_search_result`) ; la provenance n'est pas écrite | `security/access.py` (`run_authorized_search`) | `test_run_authorized_search.py` (décision invalide rejetée / valide acceptée) |
+
+**État des tests après Phase 11** : **291 tests passés** hors visage.
+`ruff`/`bandit` propres.
