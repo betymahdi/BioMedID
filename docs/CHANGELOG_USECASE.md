@@ -1,9 +1,42 @@
 # CHANGELOG — Portage vers le cas d'usage « un seul hôpital, 1:N, BioHash »
 
-Branche : `feat/usecase-1hopital` (depuis `feat/security`).
+Branche : `feat/usecase-1hopital` (depuis `feat/security`), puis **`feat/usecase-final`**.
 Règle : chaque modification est listée ici avec **raison**, **fichier** et **test associé**.
 Les modules E2 (`backend/app/security`) et E3 (`fusion`, `biometrics`) ne sont pas
 modifiés en silence ; les tests existants restent verts (ou sont adaptés et justifiés).
+
+## Intégration finale (`feat/usecase-final`)
+
+**Base = travail du coéquipier `aabdelbariee`** (fork `aabdelbariee/BioMedID`,
+commit `2d598a3` sur `8959b9f`) : il a complété les **trois consentements**
+distincts, l'autorisation avec **deux attestations + TOTP frais** liée à l'**agent
+ayant ouvert le cas**, le **mode dégradé avec motif**, la **purge** des résultats
+(`scripts/purge_results.py`), le frontend des cinq rôles, et porté la suite à
+**~351 tests / ~95 % de couverture** (cf. `docs/BILAN_1HOPITAL.md`). Merci à lui.
+
+Sur cette base, réappliqué/ajouté (branche `feat/usecase-final`) :
+
+| Étape | Apport | Fichiers | Tests |
+|---|---|---|---|
+| 1 (cherry-pick `4d7278f`) | Protection B (rejet explicite d'une décision moteur hors `{candidate, inconclusive}`). Protection A (statut candidat vérifié avant provenance) **déjà couverte** par `eligible()` du coéquipier → helper redondant supprimé. | `security/access.py`, `emergency/service.py` | `test_run_authorized_search.py` |
+| 2 (défense en profondeur) | `agent_id`/`hospital_id` **obligatoires** ; refus à l'usage des liages NULL (audité) ; **migration idempotente** `revoke_incomplete_authorizations` (appelée dans `build`). | `security/authorizations.py`, `access.py`, `router.py` | `test_authz_usecase.py` (binding NULL refusé, migration) ; `test_authorizations.py`, `test_no_leak.py`, `test_emergency.py` adaptés |
+
+**Tests adaptés** (supposaient l'ancien binding optionnel) : `test_authorizations.py`
+(10 appels), `test_authz_usecase.py` (10 appels + 4 nouveaux), `test_no_leak.py` (1),
+`test_emergency.py` (1). `requirements-e3.txt` converti **UTF-16 → UTF-8 sans BOM**
+(versions épinglées conservées).
+
+### Données réelles et évaluation (étapes 2–5)
+
+| Apport | Raison | Fichier | Test / vérification |
+|---|---|---|---|
+| Téléchargement **FVC2002 échantillons « B »** (DB1_B–DB4_B, 10 doigts × 8 images) depuis le site officiel BioLab | Empreintes réelles, jamais fabriquées ; sets « A » non publics | `data/FVC2002/*` (ignoré par Git) | `git check-ignore` OK ; 80 images/base |
+| `prepare_data.py` : plans **principal** (DB1_B+DB2_B) / **secondaire** (4 bases), `--faces`/`--fingers`, LFW ≥ 4 images, ≈ 6 non-enrôlés, capteurs annotés, galerie réelle (jamais 100 forcé) | Adapter la galerie à ce qui existe vraiment (≈ 20 id.) | `scripts/prepare_data.py` | `py_compile` + `ruff` OK ; manifeste réel construit (graine 42) |
+| `run_usecase_eval.py` : **intervalles bootstrap** (EER, rang-1, graine fixée), colonnes CSV `*_ci_low/high`, taille de galerie **identique** visage/empreinte/fusion, consommation des non-enrôlés, avertissement « galerie de N » | À N ≈ 20, aucun chiffre sans intervalle | `evaluation/run_usecase_eval.py` | `py_compile` + `ruff` OK ; chemin « à mesurer » exécuté sans torch |
+| `data/README.md`, `docs/results/README.md` : source officielle, nature « B », capteurs par base, licence (« © 2001-2002 BioLab », aucune licence explicite) | Traçabilité des sources et conditions | `data/README.md`, `docs/results/README.md` | — |
+| `rapport.md` §8/§10/§11 + `rapport.pdf` : données en place, métriques « à mesurer » (torch/Python 3.12 absent), limites FVC « B » et fusion optimiste, citation ICPR 2002 | Évaluation = résultats réels uniquement | `docs/rapport.md`, `docs/rapport.pdf` | — |
+
+**Bloqueur connu :** `torch==2.2.2` n'a pas de wheel pour **Python 3.13** (seul présent) ; il faut **Python 3.12**. Sans lui, visage/fusion restent « à mesurer » (aucune valeur inventée).
 
 ## Baseline initiale (avant portage)
 

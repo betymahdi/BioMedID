@@ -132,7 +132,8 @@ de conservation, consulter le [bilan de la branche](BILAN_1HOPITAL.md).
 
 | Méthode | Signature | Renvoie |
 |---|---|---|
-| `authz.create_search_authorization` | `(doctor: Actor, case_id, medical_reason, *, agent_id=None, hospital_id=None, purpose=…, pending=False, attested=False, ttl=None, now=None)` | `authorization_id` (refuse si `agent_id == doctor.staff_id`) |
+| `authz.create_search_authorization` | `(doctor: Actor, case_id, medical_reason, *, agent_id, hospital_id, purpose=…, pending=False, attested=False, ttl=None, now=None)` | `authorization_id`. **`agent_id` et `hospital_id` obligatoires** (InputValidationError si vides) ; refuse si `agent_id == doctor.staff_id` |
+| `authz.revoke_incomplete_authorizations` | `(*, now=None)` | nombre d'autorisations révoquées. Migration idempotente (audit) : révoque toute autorisation `pending`/`active` dont `agent_id` ou `hospital_id` est NULL. Appelée par `SecurityServices.build` |
 | `authz.verify_search_authorization` | `(case_id, authorization_id, agent: Actor, *, now=None)` | `Row` — **lecture seule, ne consomme pas** (contrôle qualité possible après) |
 | `authz.consume_search_authorization` | `(case_id, authorization_id, agent: Actor, *, now=None)` | `Row` — **consommation atomique** (usage unique) |
 | `authz.require_search_authorization` | `(case_id, authorization_id, agent: Actor, *, now=None)` | compat : verify **puis** consume |

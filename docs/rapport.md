@@ -28,9 +28,11 @@ l'hôpital**, puis binarisation), **chiffrés au repos** (AES-256-GCM). Un BioHa
 produit avec une clé n'est **pas comparable** à celui d'une autre clé :
 révocable, non ré-identifiable hors de l'hôpital.
 
-Les mesures de performance réelles exigent LFW + FVC2002 + FaceNet ; dans
-l'environnement de développement elles restent **« à mesurer »** (aucun chiffre
-inventé). Le harnais d'évaluation et son protocole sont, eux, en place et testés.
+Les données réelles (LFW + FVC2002 échantillons « B ») et le manifeste chimérique
+(graine 42) sont **en place** ; le harnais d'évaluation, son protocole et ses
+intervalles bootstrap sont testés. Les métriques visage/fusion (FaceNet) exigent
+`torch==2.2.2` donc **Python 3.12** : indisponible dans l'environnement courant
+(Python 3.13), elles restent **« à mesurer »** (aucun chiffre inventé).
 
 ---
 
@@ -100,8 +102,13 @@ médecin se désigne lui-même comme agent de capture.
 
 ### 5.1 Phase A — Enrôlement volontaire
 
-1. Le patient **consent explicitement** (opt-in), après information ; le
-   consentement est **révocable** (opt-out).
+1. Après vérification d'identité et remise de la **notice**, le patient donne
+   **trois consentements distincts** (opt-in), chacun **révocable** (opt-out) :
+   - **`biometric_enrollment`** : stockage des BioHash ;
+   - **`emergency_identification`** : réutilisation en recherche 1:N d'urgence ;
+   - **`medical_summary`** : accès au résumé minimal en cas d'urgence.
+   Un accord d'urgence refusé **exclut** le patient de la galerie ; un résumé
+   refusé autorise la recherche mais **bloque** la lecture du résumé.
 2. L'agent d'enrôlement capture visage et/ou empreinte, contrôle la **qualité**.
 3. Les features sont projetées en **BioHash** (clé hôpital), **chiffrées**, puis
    stockées sous **pseudonyme**. La **capture brute est effacée**.
@@ -109,22 +116,35 @@ médecin se désigne lui-même comme agent de capture.
 
 ### 5.2 Phase B — Urgence
 
-1. **Ouverture du dossier** d'urgence (agent des urgences).
-2. **Décision 1 — Autorisation médecin** : motif, **attestation de nécessité
-   vitale**, **MFA**. L'autorisation est **liée** au dossier, à l'**agent
-   désigné**, à l'**hôpital** et à la **finalité** ; elle **expire à 10 min** et
-   est **à usage unique**.
-3. **Capture** par l'agent (mode **dégradé** si une modalité manque : seuil plus
-   strict, raison notée).
+1. **Ouverture du dossier** d'urgence par l'agent des urgences (les captures
+   restent désactivées tant que l'autorisation n'existe pas).
+2. **Décision 1 — Autorisation médecin** : motif, **deux attestations** (nécessité
+   vitale **et** patient inconscient sans document), et un **code TOTP frais**
+   (re-saisi, distinct de celui de la connexion). L'autorisation est **liée** au
+   dossier, à l'**agent désigné qui a ouvert le cas**, à l'**hôpital** et à la
+   **finalité** (`agent_id`/`hospital_id` **obligatoires**, jamais NULL) ; elle
+   **expire à 10 min** et est **à usage unique**.
+3. **Capture** par l'agent (mode **dégradé** si une modalité manque : **seuil plus
+   strict** et **raison obligatoire** ; une capture exige un motif, deux activent
+   la fusion).
 4. **Recherche 1:N** → **fusion** → **issue**.
 5. **Décision 2 — Résumé minimal** : le médecin, et lui seul, décide d'accéder
    aux **alertes vitales** du candidat. Le serveur ne fait **pas** confiance au
    client : il relit la décision et le `candidate_id` depuis la **provenance**
-   de la recherche, vérifie le **consentement** du candidat, et ne renvoie que
+   de la recherche, revérifie le **consentement au résumé** du candidat (et son
+   **éligibilité** : patient actif, hôpital, référence active), et ne renvoie que
    les alertes vitales.
-6. **Information du patient** à son réveil ; **droit d'opposition**.
+6. **Information du patient** à son réveil ; **droit d'opposition** (l'opposition
+   bloque le cas concerné).
 7. **Alternative non biométrique** : identité temporaire + saisie manuelle par
    le médecin, à tout moment.
+
+**Durées (simulation, à valider — cf. `docs/BILAN_1HOPITAL.md`) :** autorisation
+de recherche **10 min max, une seule comparaison** ; droit de lecture du résumé
+**10 min** (lié au cas, candidat, résultat et médecin) ; résultat accessible
+**24 h max** puis masqué ; purge hors ligne via `python -m scripts.purge_results`
+(`--apply` pour effacer), qui conserve oppositions, dossiers, consentements et
+chaîne d'audit. La durée de 24 h est une **hypothèse locale** à faire valider.
 
 ### 5.3 Exemple fil rouge
 
@@ -224,13 +244,22 @@ confirmée ».
 ### 8.1 Données réelles utilisées
 
 - **LFW** (visages) : téléchargement automatique (recherche), à **attribuer**.
-- **FVC2002 DB1/DB2** (empreintes) : **dépôt manuel** (voir `data/README.md`),
-  conditions d'usage académiques à **respecter et citer**.
-- **Yale Faces** : **test rapide** uniquement.
-- **Identités chimériques** (~100) = visage LFW + empreinte FVC, **étiquetées
-  `chimeric`** partout. 2 captures/identité à l'enrôlement, le reste en requêtes ;
-  ~30 personnes **non enrôlées** ; impostors croisés ; requêtes dégradées.
-- **Aucune donnée n'est fabriquée.** Les images ne sont **jamais** commitées.
+- **FVC2002** (empreintes), cité : Maio, Maltoni, Cappelli, Wayman, Jain,
+  *ICPR 2002*. **Seuls les échantillons « B » sont publics** (fingers 101–110,
+  soit **10 doigts × 8 impressions** par base) ; les sets « A » (100 doigts) ne
+  sont pas en libre accès. Capteurs **différents selon la base** : DB1 optique
+  (Identix TouchView II), DB2 optique (Biometrika FX2000), DB3 capacitif (Precise
+  Biometrics 100 SC), DB4 **synthétique** (SFinGe v2.51). La page officielle
+  n'indique **aucune licence explicite**, seulement « © 2001-2002 BioLab -
+  University of Bologna » (voir `data/README.md`).
+- **Identités chimériques** = visage LFW (≥ 4 images/personne) + doigt FVC2002,
+  **étiquetées `chimeric`** partout, appariement tracé dans le manifeste (graine 42).
+  **Plan principal** : DB1_B + DB2_B (optique, ≈ 20 identités) ; **plan secondaire**
+  séparé : 4 bases (≈ 40, capteurs hétérogènes). 2 captures/identité à l'enrôlement,
+  le reste en requêtes ; ≈ 6 identités **non enrôlées** ; impostors croisés ;
+  requêtes dégradées.
+- **Aucune donnée n'est fabriquée.** Les images ne sont **jamais** commitées
+  (`data/` ignoré par Git sauf `data/README.md`).
 
 ### 8.2 Cadre marocain (à valider avec l'encadrant / la CNDP)
 
@@ -278,6 +307,12 @@ AES-256-GCM + HKDF ; gestion d'erreurs sans fuite.
 - Autorisation de recherche **liée** (dossier + agent + hôpital + finalité),
   **expiration 10 min**, **usage unique**, statuts
   `pending/active/consumed/expired/revoked`.
+- **Défense en profondeur** (intégration finale) : `agent_id` et `hospital_id`
+  **obligatoires** (plus de « NULL = non restreint ») ; toute autorisation au
+  liage incomplet est **refusée à l'usage** (auditée) et une **migration
+  idempotente** révoque (audit) les autorisations héritées sans agent/hôpital.
+- Décision moteur 1:N **validée explicitement** (`candidate`/`inconclusive`
+  seulement) avant d'enregistrer la provenance.
 - **Consommation atomique** à la **première recherche réellement exécutée** ; une
   **mauvaise qualité ne consomme pas** l'autorisation.
 - **Refus** qu'un même compte autorise **et** capture.
@@ -310,16 +345,24 @@ AES-256-GCM + HKDF ; gestion d'erreurs sans fuite.
 Pour chaque modalité (**visage seul**, **empreinte seule**, **fusion**), avec et
 **sans BioHash**, et pour trois scénarios de clé (**légitime**, **mauvaise
 clé**, **clé compromise**) : **FAR, FRR, EER, rang-1, taux de rejet qualité**,
-avec **graine** et **taille de galerie**. Sorties CSV + figures dans
-`docs/results/`.
+avec **graine (42)**, **taille de galerie réelle** et **intervalles de confiance
+bootstrap** (percentile, graine fixée) pour l'EER et le rang-1. Sur une galerie
+de ≈ 20 identités, **aucun chiffre n'est présenté sans son intervalle**. Sorties
+CSV + figures dans `docs/results/`.
 
 ### 10.2 Résultats réels
 
-**À mesurer.** `torch`/`facenet-pytorch` et FVC2002 ne sont pas disponibles dans
-l'environnement de développement : aucune valeur n'est inventée. Le fichier
-`docs/results/usecase_metrics.csv` liste **toutes** les expériences prévues avec
-la mention **« à mesurer »**. La procédure pour produire les vrais chiffres est
-dans `data/README.md` et `docs/results/README.md`.
+Les **données réelles sont en place** : FVC2002 échantillons « B » (DB1_B–DB4_B)
+téléchargés et le manifeste chimérique (LFW + FVC) est construit avec graine 42.
+La **galerie réelle** (≈ 20 identités, plan principal DB1_B+DB2_B) et son
+avertissement sont écrits dans le CSV.
+
+**Métriques EER / rang-1 / FAR / FRR : « à mesurer ».** L'extraction visage
+(FaceNet) exige `torch==2.2.2` + `facenet-pytorch`, donc **Python 3.12** ;
+l'environnement courant n'a que Python 3.13 (pas de wheel `torch==2.2.2`). Tant
+que ce prérequis n'est pas satisfait, `run_usecase_eval.py` écrit un CSV où ces
+colonnes valent **« à mesurer »** — **aucune valeur n'est inventée**. La
+procédure complète est dans `data/README.md` et `docs/results/README.md`.
 
 ### 10.3 Ce qui est prouvé dès maintenant
 
@@ -342,6 +385,12 @@ opérationnelle.
   opposition).
 - **Confiance dans la clé hôpital** : toute la révocabilité/unlinkabilité repose
   sur le **secret** et la **bonne gestion** de cette clé.
+- **FVC2002 — échantillons « B » seulement** : seuls **10 doigts** par base sont
+  publics (les sets « A » de 100 doigts ne le sont pas). La galerie n'est donc que
+  de **≈ 20 identités chimériques** (plan principal), les **capteurs diffèrent
+  selon les bases** (DB4 **synthétique**), les **résultats sont indicatifs** et la
+  **fusion est probablement optimiste**. D'où les **intervalles bootstrap** et
+  l'avertissement systématique sur la taille de galerie.
 - **Petite galerie** + **jeux chimériques** : l'EER et surtout la **fusion**
   seront **optimistes** ; ne pas extrapoler à l'opérationnel.
 - **FingerCode simplifié** (point de référence = centroïde du premier plan) :
