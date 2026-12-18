@@ -19,13 +19,30 @@ class AccountStatus(str, Enum):
 
 
 class TemplateStatus(str, Enum):
-    """Cycle de vie d'une référence biométrique (SEC-11).
+    """Cycle de vie d'une référence biométrique / identité (SEC-11, usecase §3.f).
 
-    Seules les références ``ACTIVE`` participent à la recherche 1:N.
+    Seules les références ``ACTIVE`` participent à la recherche 1:N. La
+    **révocation** est définitive et supprime le BioHash (usecase §3.f).
     """
 
     ACTIVE = "active"
     SUSPENDED = "suspended"
+    REVOKED = "revoked"
+
+
+class AuthorizationStatus(str, Enum):
+    """Cycle de vie d'une autorisation médicale de recherche (usecase §3.a).
+
+    ``PENDING`` (brouillon à confirmer) → ``ACTIVE`` (valide, non consommée) →
+    ``CONSUMED`` (usage unique épuisé à la première recherche réelle) ;
+    ``EXPIRED`` (délai de 10 min dépassé) et ``REVOKED`` (annulée par le médecin)
+    sont des états terminaux qui refusent toute recherche.
+    """
+
+    PENDING = "pending"
+    ACTIVE = "active"
+    CONSUMED = "consumed"
+    EXPIRED = "expired"
     REVOKED = "revoked"
 
 

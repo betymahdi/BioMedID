@@ -1,0 +1,2 @@
+# Génération du rapport PDF (docs/make_pdf.py). Pur Python, sans dépendance native.
+fpdf2>=2.8

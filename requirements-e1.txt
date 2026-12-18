@@ -1,0 +1,9 @@
+# Dépendances de la partie E1 (empreintes, FingerCode/Gabor) et du module BioHash.
+# Installation : python -m pip install -r requirements-e1.txt
+# N'inclut PAS torch/facenet (voir requirements-e3.txt) : l'empreinte et le BioHash
+# n'utilisent que numpy / scipy / scikit-image / Pillow.
+
+numpy>=1.26,<3
+scipy>=1.11
+scikit-image>=0.22
+pillow>=10.2

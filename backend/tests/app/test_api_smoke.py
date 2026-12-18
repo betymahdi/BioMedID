@@ -1,0 +1,325 @@
+"""Test d'intégration de l'API FastAPI (E4), **sans torch** : parcours complet
+visage ABSENT / empreinte présente (mode dégradé).
+
+Prouve le câblage réel : connexion MFA → enrôlement (empreinte) → autorisation
+médecin → recherche 1:N d'urgence → candidat non confirmé → 2e décision →
+résumé → audit. Images d'empreinte SYNTHÉTIQUES étiquetées.
+"""
+from __future__ import annotations
+
+import io
+import time
+
+import numpy as np
+import pyotp
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from backend.app.api.extractors import BiometricExtractors, FaceEngineUnavailable
+from backend.app.api.main import AppContext, create_app
+from backend.app.biohash.config import BioHashSettings
+from backend.app.db.base import open_app_db
+from backend.app.emergency.service import EmergencyService
+from backend.app.enrollment.service import EnrollmentService
+from backend.app.security.access import SecurityServices
+from backend.app.security.auth import create_staff_account
+from backend.app.security.config import SecuritySettings
+from backend.app.security.db import open_security_db
+from backend.app.security.rbac import Role
+
+PASSWORD = "Correct-Horse-42"
+
+
+def _fingerprint_png(seed: int = 1) -> bytes:
+    size = 200
+    yy, xx = np.mgrid[0:size, 0:size]
+    ridges = 0.5 + 0.5 * np.sin(2 * np.pi * 0.1 * (xx * 0.8 + yy * 0.6))
+    r = np.hypot(xx - size / 2, yy - size / 2)
+    img = np.where(r < size * 0.45, ridges, 0.5)
+    arr = (np.clip(img, 0, 1) * 255).astype(np.uint8)
+    buf = io.BytesIO()
+    Image.fromarray(arr, mode="L").save(buf, format="PNG")
+    return buf.getvalue()
+
+
+@pytest.fixture()
+def client_ctx():
+    settings = SecuritySettings.for_testing()
+    conn = open_security_db(":memory:")
+    services = SecurityServices.build(conn, settings)
+    secrets = {}
+    for role in Role:
+        secrets[role] = create_staff_account(conn, settings, staff_id=f"STF_{role.value}",
+                                              role=role, password=PASSWORD, hospital_id="HOP_DEMO")
+    biohash = BioHashSettings.from_key(b"K" * 32, hospital_id="HOP_DEMO")
+    sf = open_app_db(":memory:")
+    enrollment = EnrollmentService(sf, biohash, services.crypto, services.audit)
+    emergency = EmergencyService(services, biohash, enrollment, sf)
+    # Moteur visage paresseux, son absence est simulée uniquement dans les tests dédiés.
+    ctx = AppContext(services, biohash, enrollment, emergency, BiometricExtractors())
+    return TestClient(create_app(ctx)), secrets
+
+
+_n = {"i": 0}
+
+
+def _h(token: str) -> dict:
+    _n["i"] += 1
+    return {"Authorization": f"Bearer {token}", "X-Request-Id": f"n{_n['i']}-{time.time()}",
+            "X-Timestamp": str(time.time())}
+
+
+def _login(client, secrets, role: Role) -> str:
+    r1 = client.post("/auth/login", json={"staff_id": f"STF_{role.value}", "password": PASSWORD})
+    assert r1.status_code == 200, r1.text
+    partial = r1.json()["partial_token"]
+    code = pyotp.TOTP(secrets[role]).at(time.time())
+    r2 = client.post("/auth/mfa/verify", headers={"Authorization": f"Bearer {partial}"}, json={"code": code})
+    assert r2.status_code == 200, r2.text
+    return r2.json()["token"]
+
+
+def _consent(client, token, **overrides):
+    data = {"granted": True, "informed": True, "identity_checked": True,
+            "notice_version": "v2", "emergency": True, "summary": True, **overrides}
+    r = client.post("/patients/consent", headers=_h(token), json=data)
+    assert r.status_code == 200, r.text
+    return r.json()["patient_id"]
+
+
+def _missing_engine(self):
+    raise FaceEngineUnavailable()
+
+
+def test_health(client_ctx, monkeypatch):
+    monkeypatch.setattr(BiometricExtractors, "_ensure_face_engine", _missing_engine)
+    client, _ = client_ctx
+    r = client.get("/health")
+    assert r.status_code == 200
+    assert r.json()["status"] == "ok"
+    assert r.json()["face_engine"] is False
+
+
+def test_parcours_api_empreinte_seule(client_ctx):
+    client, secrets = client_ctx
+    png = _fingerprint_png(1)
+
+    # 1) Enrôlement (empreinte) par l'agent d'enrôlement.
+    enr = _login(client, secrets, Role.ENROLLMENT_AGENT)
+    r = client.post("/enrollments", headers=_h(enr),
+                    data={"patient_id": _consent(client, enr), "vital_alerts": "allergie pénicilline"},
+                    files={"fingerprint": ("f.png", png, "image/png")})
+    assert r.status_code == 200, r.text
+    patient_id = r.json()["patient_id"]
+    assert r.json()["modalities"] == ["fingerprint"]
+
+    agent = _login(client, secrets, Role.EMERGENCY_AGENT)
+    assert client.post("/emergencies", headers=_h(agent), json={"case_id": "CASE_1"}).status_code == 200
+
+    # 2) Le médecin autorise (agent désigné).
+    doc = _login(client, secrets, Role.DOCTOR)
+    r = client.post("/emergencies/authorizations", headers=_h(doc),
+                    json={"case_id": "CASE_1", "medical_reason": "urgence vitale",
+                          "identity_unknown": True, "care_necessary": True,
+                          "code": pyotp.TOTP(secrets[Role.DOCTOR]).at(time.time(), counter_offset=1),
+                          "agent_id": "STF_emergency_agent"})
+    assert r.status_code == 200, r.text
+    auth_id = r.json()["authorization_id"]
+
+    # 3) L'agent des urgences effectue le 1:N (même empreinte).
+    r = client.post("/emergencies/search", headers=_h(agent),
+                    data={"case_id": "CASE_1", "authorization_id": auth_id, "degraded_reason": "Visage masqué"},
+                    files={"fingerprint": ("q.png", png, "image/png")})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["identity_status"] == "unconfirmed"
+    assert body["mode"] == "degraded"
+    assert body["candidate_id"] == patient_id
+    assert body["outcome"] == "candidat_non_confirme"
+
+    # 4) Décision 2 : accès résumé (provenance vérifiée) puis lecture minimale.
+    r = client.post("/emergencies/CASE_1/summary-access", headers=_h(doc),
+                    json={"candidate_id": patient_id, "reason": "corr. forte"})
+    assert r.status_code == 200, r.text
+    grant_id = r.json()["grant_id"]
+    r = client.post("/emergencies/CASE_1/summary", headers=_h(doc),
+                    data={"candidate_id": patient_id, "grant_id": grant_id})
+    assert r.status_code == 200, r.text
+    assert r.json()["vital_alerts"] == "allergie pénicilline"
+    assert r.json()["identity_status"] == "unconfirmed"
+
+    # 5) Audit lisible par l'auditeur, chaîne intacte.
+    auditor = _login(client, secrets, Role.AUDITOR)
+    r = client.get("/audit/events", headers=_h(auditor))
+    assert r.status_code == 200
+    actions = [e["action"] for e in r.json()["events"]]
+    assert "authorization_created" in actions
+    assert "search_performed" in actions
+
+
+def test_recherche_sans_autorisation_refusee(client_ctx):
+    client, secrets = client_ctx
+    agent = _login(client, secrets, Role.EMERGENCY_AGENT)
+    r = client.post("/emergencies/search", headers=_h(agent),
+                    data={"case_id": "CASE_X", "authorization_id": "AUTH_bidon"},
+                    files={"fingerprint": ("q.png", _fingerprint_png(1), "image/png")})
+    assert r.status_code == 403
+    assert r.json()["error"]["code"] == "SEARCH_NOT_AUTHORIZED"
+
+
+def test_enrolement_sans_consentement_refuse(client_ctx):
+    client, secrets = client_ctx
+    enr = _login(client, secrets, Role.ENROLLMENT_AGENT)
+    r = client.post("/enrollments", headers=_h(enr),
+                    data={"consent": "false", "notice_version": "v1"},
+                    files={"fingerprint": ("f.png", _fingerprint_png(1), "image/png")})
+    assert r.status_code == 422
+    assert r.json()["error"]["code"] == "INVALID_INPUT"
+
+
+def test_face_sans_moteur_renvoie_503(client_ctx, monkeypatch):
+    monkeypatch.setattr(BiometricExtractors, "_ensure_face_engine", _missing_engine)
+    client, secrets = client_ctx
+    enr = _login(client, secrets, Role.ENROLLMENT_AGENT)
+    r = client.post("/enrollments", headers=_h(enr),
+                    data={"patient_id": _consent(client, enr)},
+                    files={"face": ("face.png", _fingerprint_png(1), "image/png")})
+    assert r.status_code == 503  # moteur visage indisponible (torch absent)
+
+
+def _flat_png() -> bytes:
+    """Image uniforme : décodable mais rejetée par le contrôle qualité FingerCode."""
+    buf = io.BytesIO()
+    Image.fromarray(np.full((200, 200), 127, dtype=np.uint8), mode="L").save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_capture_mauvaise_qualite_renvoie_422_pas_500(client_ctx):
+    # Un rejet qualité à l'extraction doit être un 422 propre (recapture possible),
+    # pas un 500 ; l'extraction précédant la consommation, l'autorisation n'est pas épuisée.
+    client, secrets = client_ctx
+    enr = _login(client, secrets, Role.ENROLLMENT_AGENT)
+    r = client.post("/enrollments", headers=_h(enr),
+                    data={"patient_id": _consent(client, enr)},
+                    files={"fingerprint": ("f.png", _flat_png(), "image/png")})
+    assert r.status_code == 422
+    assert r.json()["error"]["code"] == "INVALID_INPUT"
+
+
+def test_horodatage_non_numerique_renvoie_422(client_ctx):
+    client, secrets = client_ctx
+    agent = _login(client, secrets, Role.EMERGENCY_AGENT)
+    headers = _h(agent)
+    headers["X-Timestamp"] = "pas-un-nombre"
+    r = client.post("/emergencies/search", headers=headers,
+                    data={"case_id": "CASE_T", "authorization_id": "AUTH_x"},
+                    files={"fingerprint": ("q.png", _fingerprint_png(1), "image/png")})
+    assert r.status_code == 422
+    assert r.json()["error"]["code"] == "INVALID_INPUT"
+
+
+def test_autorisation_et_reprise_apres_rejet(client_ctx, monkeypatch):
+    client, secrets = client_ctx
+    agent = _login(client, secrets, Role.EMERGENCY_AGENT)
+    instant = time.time()
+    monkeypatch.setattr(time, "time", lambda: instant)
+    doc = _login(client, secrets, Role.DOCTOR)
+    totp = pyotp.TOTP(secrets[Role.DOCTOR])
+    decision = {"case_id": "CAS-A", "medical_reason": "simulation", "agent_id": "STF_emergency_agent",
+                "identity_unknown": True, "care_necessary": True, "code": totp.at(instant)}
+
+    def authorize(**updates):
+        return client.post("/emergencies/authorizations", headers=_h(doc), json={**decision, **updates})
+
+    assert authorize().status_code == 404
+    assert client.post("/emergencies", headers=_h(agent), json={"case_id": "CAS-A"}).is_success
+    assert authorize(agent_id="absent").status_code == 403
+    assert authorize(care_necessary=False).status_code == 422
+    assert authorize(identity_unknown=False).status_code == 422
+    assert authorize().status_code == 401
+    code = totp.at(time.time(), counter_offset=1)
+    valid = authorize(code=code).json()["authorization_id"]
+    assert authorize(code=code).status_code == 401
+    calls = []
+
+    def fake(self, data, mime):
+        calls.append(mime)
+        return np.ones(512)
+
+    monkeypatch.setattr(BiometricExtractors, "extract_face", fake)
+
+    def search(authorization, reason="main indisponible", png=None):
+        return client.post("/emergencies/search", headers=_h(agent),
+                           data={"case_id": "CAS-A", "authorization_id": authorization, "degraded_reason": reason},
+                           files={"face": ("test.png", png or _flat_png(), "image/png")})
+
+    assert search("absent").status_code == 403
+    assert calls == []
+    assert search(valid, png=b"invalid").status_code == 422
+    assert search(valid, reason="  ").status_code == 422
+    assert client.post("/emergencies/CAS-A/check", headers=_h(agent), json={"authorization_id": valid}).is_success
+    result = search(valid)
+    assert result.is_success
+    assert result.json()["temporary_identity_id"]
+    assert search(valid).status_code == 409
+    assert len(calls) == 2
+
+
+def test_choix_independants_et_retrait(client_ctx):
+    client, secrets = client_ctx
+    token = _login(client, secrets, Role.ENROLLMENT_AGENT)
+    for missing in ("granted", "informed", "identity_checked"):
+        data = {"granted": True, "identity_checked": True, "informed": True,
+                "summary": False, "emergency": False, "notice_version": "v2", missing: False}
+        assert client.post("/patients/consent", headers=_h(token), json=data).status_code == 422
+    patient = _consent(client, token, emergency=False)
+    url = f"/patients/{patient}/consent"
+    choices = client.get(url, headers=_h(token)).json()
+    assert not choices["emergency_identification"]
+    assert choices["medical_summary"]
+    assert client.post(url + "/revoke", headers=_h(token)).is_success
+    assert not client.get(url, headers=_h(token)).json()["biometric_enrollment"]
+    assert client.post("/enrollments", headers=_h(token), data={"patient_id": patient},
+                       files={"fingerprint": ("f.png", _fingerprint_png(), "image/png")}).status_code == 422
+    assert client.post("/auth/logout", headers=_h(token)).is_success
+    assert client.get(url, headers=_h(token)).status_code == 401
+
+
+def test_visage_rejete_lorsque_le_moteur_est_disponible(client_ctx, monkeypatch):
+    face_module = pytest.importorskip("backend.app.biometrics.face")
+
+    class Engine:
+        def extract_template(self, *args):
+            raise face_module.FaceError("NO_FACE", "Détail interne")
+
+    monkeypatch.setattr(face_module, "FaceEngine", Engine)
+    client, secrets = client_ctx
+    token = _login(client, secrets, Role.ENROLLMENT_AGENT)
+    resp = client.post("/enrollments", headers=_h(token),
+                       data={"patient_id": _consent(client, token)},
+                       files={"face": ("test.png", _flat_png(), "image/png")})
+    assert resp.status_code == 422
+    assert "Détail interne" not in resp.text
+
+
+def test_controle_etablissement_des_routes_metier_et_audit(client_ctx, monkeypatch):
+    from dataclasses import replace
+
+    from backend.app.security.auth import AuthService
+
+    client, secrets = client_ctx
+    audit = _login(client, secrets, Role.AUDITOR)
+    agent = _login(client, secrets, Role.EMERGENCY_AGENT)
+    authenticate = AuthService.authenticate
+    monkeypatch.setattr(AuthService, "authenticate",
+                        lambda self, token: replace(authenticate(self, token), hospital_id="AUTRE"))
+    assert client.get("/audit/events", headers=_h(audit)).status_code == 403
+    assert client.post("/emergencies", headers=_h(agent), json={}).status_code == 403
+
+
+def test_fichiers_publics_limites(client_ctx):
+    client, _ = client_ctx
+    assert client.get("/static/tests/test_workflow.py").status_code == 404
+    assert client.get("/static/app.js").status_code == 200
+    assert client.get("/static/style.css").status_code == 200

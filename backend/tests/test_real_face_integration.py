@@ -4,10 +4,10 @@ from pathlib import Path
 import pytest
 
 from backend.app.biometrics.face import (
+    ENGINE_VERSION,
+    TEMPLATE_FORMAT,
     FaceEngine,
     search_gallery,
-    TEMPLATE_FORMAT,
-    ENGINE_VERSION,
 )
 from backend.app.biometrics.face_adapter import (
     build_face_scores_contract,
@@ -16,12 +16,13 @@ from backend.app.fusion.service import (
     run_biometric_service,
 )
 
-
 DATA_DIR = Path("data_local")
 
 
 @pytest.fixture(scope="module")
 def face_setup():
+    if not DATA_DIR.is_dir():
+        pytest.skip("Jeu de visages externe absent (data_local)")
     # Charger FaceNet une seule fois pour les tests
     engine = FaceEngine(device="cpu")
     gallery = []

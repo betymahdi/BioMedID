@@ -8,20 +8,30 @@ Partie E2 (Cybersécurité, cryptographie, contrôle d'accès) du prototype
 > patient réel, un seul hôpital fictif. Les protections ci-dessous sont réelles
 > dans le code mais le système n'a **aucune valeur juridique ni clinique**.
 
+> **Portage vers le cas d'usage « un seul hôpital, 1:N, BioHash ».** Les
+> corrections E2 associées (autorisation liée et à usage unique, consommation
+> atomique, séparation autorise/capture, provenance du résumé, scission de la
+> permission « gérer références », révocation supprimant le BioHash) sont
+> détaillées avec leurs tests dans **`docs/CHANGELOG_USECASE.md`**. Voir aussi le
+> rapport **`docs/rapport.md`** (§9) et le module **`backend/app/biohash/`**.
+
 ## 1. Matrice RBAC (source unique : `rbac.ROLE_PERMISSIONS`)
 
-| Rôle | Enrôlement | Recherche 1:N | Autoriser recherche | Résumé médical | Gérer comptes | Gérer références | Lire audit |
-|---|:--:|:--:|:--:|:--:|:--:|:--:|:--:|
-| `enrollment_agent` | Oui | Non | Non | Non | Non | Oui* | Non |
-| `emergency_agent` | Non | Oui** | Non | Non | Non | Non | Non |
-| `doctor` | Non | Non | Oui | Oui*** | Non | Non | Non |
-| `admin` | Non | Non | Non | Non | Oui | Oui | Non |
-| `auditor` | Non | Non | Non | Non | Non | Non | Oui |
+| Rôle | Enrôlement | Recherche 1:N | Autoriser recherche | Résumé médical | Gérer comptes | Réf. (enrôlement) | Réf. (admin) | Lire audit |
+|---|:--:|:--:|:--:|:--:|:--:|:--:|:--:|:--:|
+| `enrollment_agent` | Oui | Non | Non | Non | Non | Oui* | Non | Non |
+| `emergency_agent` | Non | Oui** | Non | Non | Non | Non | Non | Non |
+| `doctor` | Non | Non | Oui | Oui*** | Non | Non | Non | Non |
+| `admin` | Non | Non | Non | Non | Oui | Non | Oui | Non |
+| `auditor` | Non | Non | Non | Non | Non | Non | Non | Oui |
 
-\* mise à jour encadrée · \** uniquement avec autorisation médicale valide ·
-\*** seconde décision distincte. **Refus par défaut** : toute permission non
-listée est refusée. Preuve : `test_rbac.py::test_chaque_case_de_la_matrice`
-(5 rôles × 7 permissions) et `test_integration_app.py` (refus via l'API).
+\* opt-in/opt-out et qualité, côté enrôlement · \** uniquement avec autorisation
+médicale valide · \*** seconde décision distincte. La permission
+`MANAGE_REFERENCES` a été **scindée** (§3.e du portage) en **`…_ENROLLMENT`**
+(agent d'enrôlement : consentement, révocation) et **`…_ADMIN`** (administrateur :
+cycle de vie suspend/réactiver/révoquer). **Refus par défaut** : toute permission
+non listée est refusée. Preuves : `test_rbac.py` (matrice 5 rôles) et
+`test_api_smoke.py` (refus via l'API).
 
 ## 2. Modèle de menaces STRIDE
 
@@ -29,19 +39,25 @@ listée est refusée. Preuve : `test_rbac.py::test_chaque_case_de_la_matrice`
 |---|---|---|---|
 | **Usurpation** du personnel | argon2id + TOTP, login en 2 étapes, sessions signées + révocables, statut revérifié à chaque requête | `test_auth.py` (login, suspension, révocation) | Vol de session valide ou de poste ; phishing du TOTP. |
 | **Rejeu** de requêtes | nonce `X-Request-Id` haché à usage unique + horodatage ±60 s ; anti-rejeu TOTP (dernier pas) | `test_replay.py`, `test_auth.py::test_totp_rejeu_refuse`, `test_integration_app.py::test_nonce_rejoue_sur_autorisation` | Fenêtre de tolérance d'horloge ; magasin de nonces en mémoire/SQLite local. |
-| **Fuite des références** biométriques | AES-256-GCM par gabarit, nonce unique, AAD liant les métadonnées, clé hors base et hors Git | `test_crypto.py`, `test_no_leak.py::test_t03_*` | Compromission du serveur **et** de la clé ; copie disque hors périmètre. |
+| **Fuite des références** biométriques | **BioHash** (jamais de gabarit brut) + AES-256-GCM par enregistrement, nonce unique, AAD liant les métadonnées, **clé hôpital hors base et hors Git** | `test_crypto.py`, `test_no_leak.py::test_t03_*`, `test_biohash.py` | Compromission du serveur **et** de la clé ; copie disque hors périmètre. |
+| **Ré-identification / linkabilité** (croiser deux bases) | BioHash dérivé d'une **clé propre à l'hôpital** : un code d'une clé n'est **pas comparable** à celui d'une autre ; révocable | `test_biohash.py::test_cles_differentes_non_comparables`, `test_eval_usecase.py::test_biohash_mauvaise_cle_effondre_la_reconnaissance` | Fuite **conjointe** de la base et de la clé ; qualité de la gestion de clé. |
 | **Fausse identité proposée** | décision E3 toujours `unconfirmed` ; résumé = seconde décision distincte ; candidat ambigu refusé | `test_authorizations.py::test_resume_exige_candidat_non_ambigu`, `test_integration_app.py` | Faux positifs biométriques résiduels ; pas de test anti-spoofing (PAD) réel. |
-| **Accès médical abusif** | RBAC strict, autorisation médecin préalable, grant lié à case_id+candidat+médecin, tout audité | `test_authorizations.py::test_deux_decisions_distinctes_et_lecture_resume`, `test_integration_app.py::test_admin_ne_lit_pas_le_resume_ni_l_audit` | Abus par un médecin légitime (habilité) ; collusion. |
+| **Accès médical abusif** | RBAC strict, autorisation médecin préalable, résumé = 2e décision ; **provenance vérifiée côté serveur** (décision et `candidate_id` relus depuis le résultat de recherche, consentement vérifié — pas de confiance au client) | `test_authorizations.py::test_resume_candidat_hors_dossier_refuse`, `::test_resume_candidat_sans_consentement_refuse` | Abus par un médecin légitime (habilité) ; collusion. |
 | **Altération des logs** | audit chaîné HMAC-SHA256, lecture auditeur seule, champs sur liste blanche | `test_audit.py::test_chaine_detecte_une_modification` / `..._suppression` | Administrateur système malveillant avec accès à la clé HMAC. |
 | **Indisponibilité** | erreurs maîtrisées (4xx/5xx), soins jamais bloqués par BioMed-ID | `test_config.py`, gestionnaires d'erreurs | DoS applicatif/infra non traité (hors périmètre prototype). |
-| **Recherche hors urgence** | autorisation médicale obligatoire, courte, à usage unique, vérifiée **avant** le moteur | `test_integration_app.py::test_recherche_sans_autorisation_moteur_jamais_appele` | Usage abusif par un médecin habilité qui autorise à tort. |
+| **Recherche hors urgence** | autorisation **liée** (dossier + agent désigné + hôpital + finalité), `agent_id`/`hospital_id` **obligatoires** (jamais NULL) et **liage incomplet refusé à l'usage** (migration auditée des données héritées) ; **expire à 10 min**, **usage unique**, **consommée atomiquement** (une **mauvaise qualité ne consomme pas**) ; **refus** qu'un même compte autorise **et** capture ; **deux attestations + TOTP frais** à l'autorisation | `test_authz_usecase.py` (binding NULL refusé, migration), `test_api_smoke.py::test_recherche_sans_autorisation_refusee` | Usage abusif par un médecin habilité qui autorise à tort. |
 
 ## 3. Politique des clés
 
 - **Stockage** : variables d'environnement uniquement (`APP_MASTER_KEY`,
-  `AUDIT_HMAC_KEY`, `SESSION_SECRET`), jamais dans le code ni dans Git. La clé de
-  chiffrement des secrets TOTP est **dérivée** de la clé maîtresse par HKDF-SHA256
-  (séparation de domaine).
+  `AUDIT_HMAC_KEY`, `SESSION_SECRET`, **`BIOHASH_HOSPITAL_KEY`**), jamais dans le
+  code ni dans Git. La clé de chiffrement des secrets TOTP est **dérivée** de la
+  clé maîtresse par HKDF-SHA256 (séparation de domaine).
+- **Clé BioHash propre à l'hôpital** (`BIOHASH_HOSPITAL_KEY`, ou fichier
+  `secrets/biohash_hospital.key`) : **hors base et hors code**. Elle gouverne la
+  projection aléatoire ; sa fuite **conjointe** avec la base romprait
+  l'unlinkability, d'où l'importance de sa rotation. Chargement :
+  `biohash/config.py::load_hospital_key`.
 - **Rotation** : trousseau versionné (`APP_MASTER_KEY_V2`, …,
   `APP_MASTER_KEY_ACTIVE`). Les nouveaux gabarits sont chiffrés avec la version
   active ; les anciens restent déchiffrables tant que leur version est présente.

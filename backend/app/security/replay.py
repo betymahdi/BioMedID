@@ -13,6 +13,7 @@ sur l'unicité de la clé primaire pour une détection atomique du doublon.
 from __future__ import annotations
 
 import hashlib
+import math
 import sqlite3
 import time
 
@@ -47,6 +48,8 @@ class ReplayGuard:
         except (TypeError, ValueError) as exc:
             raise InputValidationError("Horodatage (X-Timestamp) invalide") from exc
         now = time.time() if now is None else now
+        if not math.isfinite(ts):
+            raise InputValidationError("Horodatage non fini")
         if abs(now - ts) > self._skew:
             raise ReplayError("Horodatage hors fenêtre de validité", code="REPLAY_DETECTED")
         self.purge(now)

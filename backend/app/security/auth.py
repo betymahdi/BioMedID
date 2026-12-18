@@ -105,7 +105,7 @@ def match_totp_timestep(secret: str, code: str, *, now: float, window: int = 1) 
 
     Le pas est renvoyé pour permettre l'anti-rejeu (refus de réutilisation).
     """
-    if not isinstance(code, str) or not code.isdigit() or len(code) != 6:
+    if not isinstance(code, str) or not code.isascii() or not code.isdigit() or len(code) != 6:
         return None
     totp = pyotp.TOTP(secret)
     base = int(now) // _TOTP_STEP
@@ -229,11 +229,13 @@ class StaffRepository:
         )
         self._conn.commit()
 
-    def set_mfa_timestep(self, staff_id: str, timestep: int) -> None:
-        self._conn.execute(
-            "UPDATE staff SET mfa_last_timestep = ? WHERE staff_id = ?", (timestep, staff_id)
+    def claim_mfa_timestep(self, staff_id: str, timestep: int) -> bool:
+        cur = self._conn.execute(
+            "UPDATE staff SET mfa_last_timestep = ? WHERE staff_id = ? AND status = 'active' "
+            "AND (mfa_last_timestep IS NULL OR mfa_last_timestep < ?)", (timestep, staff_id, timestep)
         )
         self._conn.commit()
+        return cur.rowcount == 1
 
     # --- throttle par IP ---
     def ip_get(self, ip: str) -> sqlite3.Row | None:
@@ -352,29 +354,35 @@ class AuthService:
         """Étape 2 : TOTP -> jeton complet (mfa=True). Anti-rejeu du code."""
         now = time.time() if now is None else now
         claims = verify_session_token(self._settings, partial_token, now=int(now))
-        row = self._repo.get(claims.staff_id)
-        if not row or row["status"] != AccountStatus.ACTIVE.value:
-            raise AuthenticationError("Session invalide")
-        self._check_locks(row, ip, now)
-        secret = decrypt_mfa_secret(self._settings, row["mfa_secret_encrypted"], staff_id=claims.staff_id)
-        timestep = match_totp_timestep(secret, code, now=now, window=1)
-        last = row["mfa_last_timestep"]
-        if timestep is None or (last is not None and timestep <= last):
-            self._register_failure(row, claims.staff_id, ip, now)
-            reason = "TOTP_REPLAYED" if timestep is not None else "TOTP_INVALID"
-            self._audit.record(AuditAction.MFA_FAILURE, actor=claims.staff_id,
-                               role=row["role"], outcome="failure", reason_code=reason)
-            raise AuthenticationError("Code à usage unique invalide")
-        self._repo.set_mfa_timestep(claims.staff_id, timestep)
-        self._repo.reset_failures(claims.staff_id)
-        if ip:
-            self._repo.ip_reset(ip)
-        self._audit.record(AuditAction.MFA_SUCCESS, actor=claims.staff_id, role=row["role"], outcome="success")
+        if claims.mfa_satisfied or self._repo.is_session_revoked(claims.session_id):
+            raise AuthenticationError("Session partielle requise")
+        self.verify_fresh_code(claims.staff_id, code, ip=ip, now=now)
         return issue_session_token(
-            self._settings, staff_id=claims.staff_id, role=row["role"],
+            self._settings, staff_id=claims.staff_id, role=claims.role,
             session_id=claims.session_id, mfa_satisfied=True,
             issued_at=int(now), ttl_seconds=self._settings.session_ttl_seconds,
         )
+
+    def verify_fresh_code(self, staff_id: str, code: str, *, ip: str | None = None,
+                          now: float | None = None) -> None:
+        """Même verrouillage et même compteur pour la connexion et la décision du médecin."""
+        now = time.time() if now is None else now
+        row = self._repo.get(staff_id)
+        if not row or row["status"] != AccountStatus.ACTIVE.value:
+            raise AuthenticationError("Session invalide")
+        self._check_locks(row, ip, now)
+        secret = decrypt_mfa_secret(self._settings, row["mfa_secret_encrypted"], staff_id=staff_id)
+        timestep = match_totp_timestep(secret, code, now=now, window=1)
+        if timestep is None or not self._repo.claim_mfa_timestep(staff_id, timestep):
+            self._register_failure(row, staff_id, ip, now)
+            reason = "TOTP_REPLAYED" if timestep is not None else "TOTP_INVALID"
+            self._audit.record(AuditAction.MFA_FAILURE, actor=staff_id,
+                               role=row["role"], outcome="failure", reason_code=reason)
+            raise AuthenticationError("Code à usage unique invalide")
+        self._repo.reset_failures(staff_id)
+        if ip:
+            self._repo.ip_reset(ip)
+        self._audit.record(AuditAction.MFA_SUCCESS, actor=staff_id, role=row["role"], outcome="success")
 
     def authenticate(self, token: str, *, now: float | None = None) -> Actor:
         """Vérifie une session à CHAQUE requête : signature, expiration, révocation,
@@ -387,7 +395,7 @@ class AuthService:
         if not row or row["status"] != AccountStatus.ACTIVE.value:
             raise AuthenticationError("Session invalide")
         return Actor(
-            staff_id=claims.staff_id, role=Role(claims.role),
+            staff_id=claims.staff_id, role=Role(row["role"]),
             mfa_satisfied=claims.mfa_satisfied, hospital_id=row["hospital_id"],
             session_id=claims.session_id,
         )

@@ -1,0 +1,7 @@
+# Environnement complet de démonstration et de tests, Python 3.12.
+-r requirements.txt
+-r requirements-e3.txt
+scikit-image<0.26
+uvicorn==0.34.0
+scikit-learn
+playwright

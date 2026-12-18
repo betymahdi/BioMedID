@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BioMed-ID · Urgences</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+<header>
+  <h1><span aria-hidden="true">✚</span> BioMed-ID</h1>
+  <span class="badge">Simulation · Casablanca</span>
+  <span id="session"></span>
+  <button id="logout" class="secondary" hidden>Se déconnecter</button>
+</header>
+<main>
+  <p class="sub">Hôpital fictif · Identification 1:N · Les soins continuent même sans résultat. Toute identité proposée reste à confirmer.</p>
+  <section id="login" class="card">
+    <h2>Connexion du personnel</h2>
+    <form id="login-form">
+      <label>Identifiant professionnel<input id="staff_id" autocomplete="username" required></label>
+      <label>Mot de passe<input id="password" type="password" autocomplete="current-password" required></label>
+      <button>Continuer</button>
+    </form>
+    <form id="mfa-form" hidden>
+      <label>Code TOTP à six chiffres<input id="totp" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required></label>
+      <div class="row"><button>Ouvrir la session</button><button type="button" class="secondary" id="back">Retour</button></div>
+    </form>
+  </section>
+
+  <section id="enroll" class="tab" hidden>
+    <h2>Enrôlement volontaire</h2>
+    <form id="choices" class="card">
+      <h3>1 · Information et choix du patient</h3>
+      <p>Notice v2 · Seul cet hôpital compare visage et empreinte en urgence. Les images sont traitées en mémoire.
+      Les références transformées et chiffrées sont conservées jusqu’au retrait. Les accords restent comme preuve.
+      Le patient peut consulter ses choix, demander une suspension, retirer son accord ou faire supprimer ses références.</p>
+      <label><input type="checkbox" id="identity_checked" required> Identité vérifiée</label>
+      <label><input type="checkbox" id="informed" required> Notice remise au patient</label>
+      <fieldset><legend>Choix distincts du patient</legend>
+        <label><input type="checkbox" id="consent" required> Enrôlement biométrique</label>
+        <label><input type="checkbox" id="emergency_consent"> Identification en urgence</label>
+        <label><input type="checkbox" id="summary_consent"> Consultation des alertes vitales par le médecin en urgence</label>
+      </fieldset>
+      <button>Enregistrer les choix</button>
+    </form>
+    <form id="enroll-form" class="card" hidden>
+      <h3>2 · Captures et alertes fictives</h3>
+      <p id="pending"></p>
+      <div class="grid">
+        <label>Visage<input type="file" id="enr_face" name="face" accept="image/png,image/jpeg,image/webp"></label>
+        <label>Empreinte<input type="file" id="enr_finger" name="fingerprint" accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff"></label>
+      </div>
+      <fieldset id="enroll-alerts" class="grid">
+        <legend>Alertes fictives pour le médecin</legend>
+        <label>Allergies<input name="allergies" maxlength="200"></label>
+        <label>Groupe sanguin<select name="blood_group"><option value="">Inconnu</option><option>A+</option><option>A-</option><option>B+</option><option>B-</option><option>AB+</option><option>AB-</option><option>O+</option><option>O-</option></select></label>
+        <label>Traitements critiques<input name="treatments" maxlength="200"></label>
+        <label>Autres alertes vitales<input id="vital_alerts" name="vital_alerts" maxlength="200"></label>
+      </fieldset>
+      <p class="muted">Utilisez des exemples fictifs. Au moins un fichier, 10 Mo maximum par capture.</p>
+      <div class="row"><button>Enrôler les captures</button><button type="button" id="cancel-enroll" class="secondary">Annuler et retirer</button></div>
+    </form>
+    <form class="card" id="rights">
+      <h3>Droits du patient</h3>
+      <label>Identifiant patient<input id="patient" required placeholder="PAT_…"></label>
+      <div class="row"><button class="secondary">Consulter les choix</button><button type="button" id="withdraw" class="danger">Retirer et supprimer les références</button></div>
+    </form>
+  </section>
+
+  <section id="emergency" class="tab" hidden>
+    <h2>Cas d’urgence</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>1 · Ouvrir ou reprendre un cas</h3>
+        <form id="case-form">
+          <label>Identifiant du cas<input id="em_case" maxlength="64" pattern="[A-Za-z0-9_\-]+" placeholder="Généré si vide"></label>
+          <div class="row"><button>Ouvrir un cas</button><button type="button" class="secondary" id="load-case">Charger le cas</button></div>
+        </form>
+        <p id="case-info"></p>
+        <form id="check" hidden>
+          <label>Autorisation à usage unique<input id="em_auth" placeholder="AUTH_…" autocomplete="off" required></label>
+          <button>Vérifier l’autorisation</button>
+        </form>
+      </div>
+      <form id="search" class="card">
+        <h3>2 · Recherche biométrique</h3>
+        <p id="validity">Vérifiez l’autorisation du médecin avant toute capture.</p>
+        <fieldset id="capture" disabled>
+          <label>Visage<input type="file" id="em_face" name="face" accept="image/png,image/jpeg,image/webp"></label>
+          <label>Empreinte<input type="file" id="em_finger" name="fingerprint" accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff"></label>
+          <p class="muted">10 Mo maximum par fichier. Captures fictives uniquement.</p>
+          <label><input type="checkbox" id="degraded"> Mode dégradé · une seule capture</label>
+          <label id="why" hidden>Seuil renforcé, fiabilité limitée. Motif de la modalité absente
+            <input id="degraded_reason" name="degraded_reason" maxlength="200" disabled>
+          </label>
+          <button>Lancer la recherche</button>
+        </fieldset>
+      </form>
+    </div>
+  </section>
+
+  <section id="doctor" class="tab" hidden>
+    <h2>Décisions médicales</h2>
+    <form class="card" id="review">
+      <label>Identifiant transmis par les urgences<input id="doc_case" required maxlength="64"></label>
+      <button>Consulter le cas</button>
+      <p id="review-info"></p>
+    </form>
+    <div id="decisions" hidden>
+      <div class="grid">
+        <form class="card" id="authorize">
+          <h3>1 · Autoriser la recherche</h3>
+          <label>Agent ayant ouvert le cas<input id="doc_agent" readonly></label>
+          <label>Motif médical fictif<input id="doc_reason" required maxlength="500"></label>
+          <label><input type="checkbox" id="unknown" required> L’identité est inconnue</label>
+          <label><input type="checkbox" id="necessary" required> L’information est nécessaire aux soins</label>
+          <label>Nouveau code TOTP<input id="stepup" inputmode="numeric" pattern="[0-9]{6}" autocomplete="off" required></label>
+          <p class="muted">Attendez le renouvellement du code utilisé à la connexion.</p>
+          <button>Émettre l’autorisation</button>
+          <p id="authorization"></p>
+        </form>
+        <div class="card">
+          <h3>2 · Examiner le résultat</h3>
+          <button id="refresh" class="secondary">Actualiser le résultat</button>
+          <p id="decision"></p>
+          <form id="summary" hidden>
+            <label>Justification distincte du résumé<input id="summary_reason" required maxlength="500"></label>
+            <button>Demander et lire le résumé</button>
+          </form>
+          <div id="medical" hidden>
+            <p id="alerts"></p>
+            <button class="secondary" id="hide">Masquer les alertes</button>
+          </div>
+        </div>
+      </div>
+      <div class="grid">
+        <form class="card" id="manual">
+          <h3>Alternative sans biométrie</h3>
+          <label>Libellé temporaire<input id="doc_label" required maxlength="80"></label>
+          <button>Créer une identité temporaire</button>
+        </form>
+        <form class="card" id="followup" hidden>
+          <h3>Au réveil</h3>
+          <label><input type="checkbox" required id="notified"> Patient informé de la recherche et de ses droits</label>
+          <label><input type="checkbox" id="opposed"> Opposition à la poursuite de ce cas</label>
+          <p class="muted">L’opposition bloque les recherches et le résumé pour ce cas. Le retrait global se traite à l’enrôlement.</p>
+          <button>Consigner la réponse</button>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <section id="admin" class="tab" hidden>
+    <h2>Administration</h2>
+    <div class="grid">
+      <form id="staff" class="card">
+        <label>Identifiant du personnel<input id="adm_staff" required></label>
+        <label>État du compte<select id="adm_status"><option value="suspended">Suspendu</option><option value="active">Actif</option></select></label>
+        <button>Modifier le compte</button>
+      </form>
+      <form id="references" class="card">
+        <label>Identifiant patient<input id="adm_patient" required></label>
+        <label>Action sur les références<select id="adm_action"><option value="suspend">Suspendre</option><option value="reactivate">Réactiver</option><option value="revoke">Supprimer définitivement</option></select></label>
+        <button>Appliquer</button>
+      </form>
+    </div>
+  </section>
+  <section id="auditor" class="tab card" hidden>
+    <h2>Journal d’audit</h2>
+    <button id="audit">Vérifier et lire le journal</button>
+    <div id="events"></div>
+  </section>
+  <p id="out" role="status" tabindex="-1" hidden></p>
+</main>
+</body>
+</html>

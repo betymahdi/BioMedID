@@ -16,21 +16,40 @@ CREATE TABLE IF NOT EXISTS staff (
 );
 
 -- Autorisations médicales de recherche 1:N (usage unique, courte durée).
+-- Liée (usecase §3.a) à : case_id + agent désigné + hôpital + finalité.
+-- Cycle de vie (usecase §3.a) : pending | active | consumed | expired | revoked.
 CREATE TABLE IF NOT EXISTS search_authorizations (
     authorization_id TEXT PRIMARY KEY,
     case_id          TEXT NOT NULL,
     doctor_id        TEXT NOT NULL,
+    agent_id         TEXT,                              -- agent des urgences désigné (NULL = non restreint)
+    hospital_id      TEXT,                              -- hôpital de l'autorisation (NULL = non restreint)
+    purpose          TEXT,                              -- finalité (ex. 'emergency_1n')
+    attested_at      REAL,                              -- deux attestations et nouveau TOTP
     medical_reason   TEXT NOT NULL,
     issued_at        REAL NOT NULL,
     expires_at       REAL NOT NULL,
-    status           TEXT NOT NULL DEFAULT 'active',    -- active | consumed | revoked
+    status           TEXT NOT NULL DEFAULT 'active',    -- pending | active | consumed | expired | revoked
     consumed_at      REAL
 );
 CREATE INDEX IF NOT EXISTS idx_auth_case ON search_authorizations(case_id);
 
+-- Résultat de la recherche 1:N réellement exécutée, enregistré côté SERVEUR
+-- (usecase §3.d) : provenance vérifiée de la candidature avant tout accès résumé.
+-- Le serveur ne fait pas confiance au client pour la décision ni le candidate_id.
+CREATE TABLE IF NOT EXISTS authorized_search_results (
+    case_id           TEXT PRIMARY KEY,
+    authorization_id  TEXT NOT NULL,
+    candidate_id      TEXT,                             -- NULL si non concluant / ambigu
+    decision          TEXT NOT NULL,                    -- candidate | inconclusive
+    candidate_consent INTEGER NOT NULL DEFAULT 0,       -- 1 si le candidat est une référence active consentante
+    recorded_at       REAL NOT NULL
+);
+
 -- Accès exceptionnel au résumé médical fictif (seconde décision du médecin).
 CREATE TABLE IF NOT EXISTS summary_access_grants (
     grant_id     TEXT PRIMARY KEY,
+    authorization_id TEXT,
     case_id      TEXT NOT NULL,
     candidate_id TEXT NOT NULL,
     doctor_id    TEXT NOT NULL,

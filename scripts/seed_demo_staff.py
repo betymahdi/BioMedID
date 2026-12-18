@@ -1,7 +1,7 @@
 """Crée 5 comptes de personnel fictifs (un par rôle) pour la démo BioMed-ID.
 
 Les mots de passe et secrets TOTP sont **générés aléatoirement à l'exécution**,
-affichés **une seule fois** et écrits dans un fichier **ignoré par Git**
+écrits uniquement dans un fichier **ignoré par Git**
 (``secrets/``). Ils ne sont jamais committés.
 
 Usage :
@@ -13,6 +13,7 @@ Nécessite APP_MASTER_KEY, AUDIT_HMAC_KEY, SESSION_SECRET dans l'environnement
 """
 from __future__ import annotations
 
+import os
 import pathlib
 import secrets
 import sqlite3
@@ -73,7 +74,7 @@ def seed_demo_staff(conn: sqlite3.Connection, settings: SecuritySettings) -> lis
 def _format_credentials(creds: list[dict]) -> str:
     lines = [
         "# IDENTIFIANTS DE DÉMO BioMed-ID — NE PAS COMMITTER, NE PAS PARTAGER",
-        "# Générés aléatoirement ; régénérer en relançant le script.",
+        "# Générés localement pour cet exercice uniquement.",
         "",
     ]
     for c in creds:
@@ -89,8 +90,6 @@ def _format_credentials(creds: list[dict]) -> str:
 
 def main() -> int:
     env = {**load_dotenv(_ROOT / ".env")}
-    import os
-
     merged = {**env, **os.environ}
     try:
         settings = SecuritySettings.from_env(merged)
@@ -99,20 +98,24 @@ def main() -> int:
         print("Définir APP_MASTER_KEY, AUDIT_HMAC_KEY, SESSION_SECRET (voir .env.example).", file=sys.stderr)
         return 2
 
+    out_dir = _ROOT / "secrets"
+    out_dir.mkdir(exist_ok=True, mode=0o700)
+    out_file = out_dir / "demo_staff_credentials.txt"
+    if out_file.exists():
+        print("Identifiants de démonstration déjà présents. Aucun changement.", file=sys.stderr)
+        return 1
     conn = open_security_db(settings.db_path)
     try:
         creds = seed_demo_staff(conn, settings)
     except sqlite3.IntegrityError:
-        print("Des comptes de démo existent déjà. Supprimez la base pour les régénérer.", file=sys.stderr)
+        print("Des comptes existent déjà. Conservez la base et ses clés.", file=sys.stderr)
         return 1
+    finally:
+        conn.close()
 
-    out_dir = _ROOT / "secrets"
-    out_dir.mkdir(exist_ok=True)
-    out_file = out_dir / "demo_staff_credentials.txt"
-    report = _format_credentials(creds)
-    out_file.write_text(report, encoding="utf-8")
-
-    print(report)
+    fd = os.open(out_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as destination:
+        destination.write(_format_credentials(creds))
     print(f"\nIdentifiants écrits dans : {out_file} (ignoré par Git)")
     print("Base de sécurité initialisée :", settings.db_path)
     return 0

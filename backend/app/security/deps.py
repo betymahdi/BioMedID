@@ -42,12 +42,18 @@ def client_ip(request: Request) -> str:
 class SecurityDeps:
     """Fabriques de dépendances FastAPI liées à un ensemble de services."""
 
-    def __init__(self, services: SecurityServices):
+    def __init__(self, services: SecurityServices, hospital_id: str | None = None):
         self.services = services
+        self.hospital_id = hospital_id
 
     def current_actor(self) -> Callable[..., Actor]:
         def dep(request: Request) -> Actor:
-            return self.services.auth.authenticate(_bearer_token(request))
+            actor = self.services.auth.authenticate(_bearer_token(request))
+            if self.hospital_id is not None and actor.hospital_id != self.hospital_id:
+                self.services.audit.record(AuditAction.ACCESS_DENIED, actor=actor.staff_id,
+                                           role=actor.role, outcome="denied", reason_code="HOSPITAL")
+                raise AuthorizationError("Établissement non autorisé")
+            return actor
 
         return dep
 

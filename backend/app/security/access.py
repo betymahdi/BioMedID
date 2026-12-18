@@ -24,6 +24,7 @@ from backend.app.security.auth import AuthService
 from backend.app.security.authorizations import AuthorizationService
 from backend.app.security.config import SecuritySettings
 from backend.app.security.crypto import TemplateCrypto
+from backend.app.security.errors import InputValidationError
 from backend.app.security.models import Actor
 from backend.app.security.replay import ReplayGuard
 
@@ -56,7 +57,7 @@ class SecurityServices:
     @classmethod
     def build(cls, conn: sqlite3.Connection, settings: SecuritySettings) -> SecurityServices:
         audit = AuditLogger(conn, settings)
-        return cls(
+        services = cls(
             conn=conn,
             settings=settings,
             audit=audit,
@@ -65,6 +66,10 @@ class SecurityServices:
             replay=ReplayGuard(conn, settings),
             crypto=TemplateCrypto(settings),
         )
+        # Défense en profondeur : purge (auditée) des autorisations héritées sans
+        # agent/hôpital. Idempotent : no-op sur une base déjà conforme.
+        services.authz.revoke_incomplete_authorizations()
+        return services
 
 
 def decrypt_active_references(crypto: TemplateCrypto, encrypted_records: list[dict]) -> list[dict]:
@@ -118,6 +123,7 @@ def run_authorized_search(
     services.authz.require_search_authorization(case_id, authorization_id, agent, now=now)
     # 3. Déchiffrement transitoire des références ACTIVES uniquement.
     active_references = decrypt_active_references(services.crypto, encrypted_records)
+    active_patient_ids = {ref["patient_id"] for ref in active_references}
     # 4. Moteur biométrique E3 (injecté). Jamais atteint si l'étape 2 a refusé.
     result = engine_runner(
         active_references=active_references,
@@ -125,15 +131,34 @@ def run_authorized_search(
         gallery_id=gallery_id,
         authorization_id=authorization_id,
     )
-    # 5. Audit du résultat (sans aucune donnée biométrique).
+    candidate_id = result.get("candidate_id")
+    decision = str(result.get("decision", "inconclusive"))
+    # 4bis. Rejet EXPLICITE d'une décision de moteur hors vocabulaire : la décision
+    #       1:N est binaire (`candidate`/`inconclusive`) ; la nuance (ambigu,
+    #       désaccord) passe par `reason_code`. On refuse tôt et clairement plutôt
+    #       que de laisser `record_search_result` échouer de façon incidente.
+    if decision not in {"candidate", "inconclusive"}:
+        raise InputValidationError(
+            f"Décision de moteur invalide : {decision!r} (attendu 'candidate' ou 'inconclusive')"
+        )
+    # 5. Provenance (§3.d) : enregistrer côté serveur le résultat réellement
+    #    obtenu, pour que l'accès résumé ne puisse viser qu'un candidat de CE
+    #    dossier, consentant (présent dans la galerie active).
+    services.authz.record_search_result(
+        agent, case_id, authorization_id=authorization_id,
+        candidate_id=candidate_id, decision=decision,
+        candidate_consent=candidate_id in active_patient_ids,
+        now=now,
+    )
+    # 6. Audit du résultat (sans aucune donnée biométrique).
     services.audit.record(
         AuditAction.SEARCH_PERFORMED,
         actor=agent.staff_id,
         role=agent.role,
-        outcome=str(result.get("decision", "unknown")),
+        outcome=decision,
         reason_code=result.get("reason_code"),
         case_id=case_id,
         authorization_id=authorization_id,
-        object_ref=result.get("candidate_id"),
+        object_ref=candidate_id,
     )
     return result

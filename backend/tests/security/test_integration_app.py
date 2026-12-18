@@ -72,7 +72,9 @@ def app_ctx():
 
     app = FastAPI()
     install_exception_handlers(app)
-    app.include_router(build_security_router(services))
+    # Base E4 absente de ce test unitaire E2, politique réelle testée dans app/.
+    from unittest.mock import Mock
+    app.include_router(build_security_router(services, Mock()))
 
     # Route de recherche propre au TEST (chez E4 en vrai) : branche la brique E2.
     @app.post("/emergencies/search")
@@ -118,6 +120,12 @@ def _login(ctx, role: Role) -> str:
 # ---------------------------------------------------------------------------
 # Parcours complet (CRITÈRE E2)
 # ---------------------------------------------------------------------------
+def _decision(ctx, case_id):
+    return {"case_id": case_id, "medical_reason": "urgence vitale", "agent_id": "STF_emergency_agent",
+            "identity_unknown": True, "care_necessary": True,
+            "code": pyotp.TOTP(ctx["secrets"][Role.DOCTOR]).at(time.time(), counter_offset=1)}
+
+
 def test_parcours_complet(app_ctx):
     client = app_ctx["client"]
     doctor = _login(app_ctx, Role.DOCTOR)
@@ -125,7 +133,7 @@ def test_parcours_complet(app_ctx):
 
     # Décision 1 : le médecin autorise.
     r = client.post("/emergencies/authorizations", headers=_headers(doctor),
-                    json={"case_id": "CASE_1", "medical_reason": "urgence vitale"})
+                    json=_decision(app_ctx, "CASE_1"))
     assert r.status_code == 200, r.text
     auth_id = r.json()["authorization_id"]
 
@@ -257,10 +265,10 @@ def test_nonce_rejoue_sur_autorisation(app_ctx):
     doctor = _login(app_ctx, Role.DOCTOR)
     headers = _headers(doctor, nonce="fixe-123")
     r1 = client.post("/emergencies/authorizations", headers=headers,
-                     json={"case_id": "CASE_1", "medical_reason": "x"})
+                     json=_decision(app_ctx, "CASE_1"))
     assert r1.status_code == 200
     r2 = client.post("/emergencies/authorizations", headers=headers,
-                     json={"case_id": "CASE_1", "medical_reason": "x"})
+                     json=_decision(app_ctx, "CASE_1"))
     assert r2.status_code == 409
     assert r2.json()["error"]["code"] == "REPLAY_DETECTED"
 
@@ -313,7 +321,7 @@ def test_handoff_reel_vers_e3(app_ctx):
     agent = _login(app_ctx, Role.EMERGENCY_AGENT)
     auth_id = app_ctx["client"].post(
         "/emergencies/authorizations", headers=_headers(doctor),
-        json={"case_id": "CASE_9", "medical_reason": "urgence"}).json()["authorization_id"]
+        json=_decision(app_ctx, "CASE_9")).json()["authorization_id"]
 
     r = client2.post("/emergencies/search", headers=_headers(agent),
                      json={"case_id": "CASE_9", "gallery_id": "GAL_9", "authorization_id": auth_id})

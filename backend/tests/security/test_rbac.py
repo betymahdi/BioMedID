@@ -20,7 +20,8 @@ EXPECTED = {
         Permission.AUTHORIZE_SEARCH: False,
         Permission.ACCESS_MEDICAL_SUMMARY: False,
         Permission.MANAGE_ACCOUNTS: False,
-        Permission.MANAGE_REFERENCES: True,
+        Permission.MANAGE_REFERENCES_ENROLLMENT: True,
+        Permission.MANAGE_REFERENCES_ADMIN: False,
         Permission.READ_AUDIT: False,
     },
     Role.EMERGENCY_AGENT: {
@@ -29,7 +30,8 @@ EXPECTED = {
         Permission.AUTHORIZE_SEARCH: False,
         Permission.ACCESS_MEDICAL_SUMMARY: False,
         Permission.MANAGE_ACCOUNTS: False,
-        Permission.MANAGE_REFERENCES: False,
+        Permission.MANAGE_REFERENCES_ENROLLMENT: False,
+        Permission.MANAGE_REFERENCES_ADMIN: False,
         Permission.READ_AUDIT: False,
     },
     Role.DOCTOR: {
@@ -38,7 +40,8 @@ EXPECTED = {
         Permission.AUTHORIZE_SEARCH: True,
         Permission.ACCESS_MEDICAL_SUMMARY: True,
         Permission.MANAGE_ACCOUNTS: False,
-        Permission.MANAGE_REFERENCES: False,
+        Permission.MANAGE_REFERENCES_ENROLLMENT: False,
+        Permission.MANAGE_REFERENCES_ADMIN: False,
         Permission.READ_AUDIT: False,
     },
     Role.ADMIN: {
@@ -47,7 +50,8 @@ EXPECTED = {
         Permission.AUTHORIZE_SEARCH: False,
         Permission.ACCESS_MEDICAL_SUMMARY: False,
         Permission.MANAGE_ACCOUNTS: True,
-        Permission.MANAGE_REFERENCES: True,
+        Permission.MANAGE_REFERENCES_ENROLLMENT: False,
+        Permission.MANAGE_REFERENCES_ADMIN: True,
         Permission.READ_AUDIT: False,
     },
     Role.AUDITOR: {
@@ -56,7 +60,8 @@ EXPECTED = {
         Permission.AUTHORIZE_SEARCH: False,
         Permission.ACCESS_MEDICAL_SUMMARY: False,
         Permission.MANAGE_ACCOUNTS: False,
-        Permission.MANAGE_REFERENCES: False,
+        Permission.MANAGE_REFERENCES_ENROLLMENT: False,
+        Permission.MANAGE_REFERENCES_ADMIN: False,
         Permission.READ_AUDIT: True,
     },
 }

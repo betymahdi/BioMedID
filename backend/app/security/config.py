@@ -86,8 +86,8 @@ class SecuritySettings:
     session_secret: bytes
     db_path: str = "biomedid_security.db"
     session_ttl_seconds: int = 1800
-    authorization_ttl_seconds: int = 300
-    summary_grant_ttl_seconds: int = 300
+    authorization_ttl_seconds: int = 600   # autorisation médicale : expire à 10 min (usecase §3.a)
+    summary_grant_ttl_seconds: int = 600
     nonce_ttl_seconds: int = 120
     timestamp_skew_seconds: int = 60
     max_failed_attempts: int = 5
@@ -145,8 +145,8 @@ class SecuritySettings:
             session_secret=session_secret,
             db_path=env.get("SECURITY_DB_PATH", "biomedid_security.db"),
             session_ttl_seconds=_int_env(env, "SESSION_TTL_SECONDS", 1800),
-            authorization_ttl_seconds=_int_env(env, "AUTHORIZATION_TTL_SECONDS", 300),
-            summary_grant_ttl_seconds=_int_env(env, "SUMMARY_GRANT_TTL_SECONDS", 300),
+            authorization_ttl_seconds=_int_env(env, "AUTHORIZATION_TTL_SECONDS", 600),
+            summary_grant_ttl_seconds=_int_env(env, "SUMMARY_GRANT_TTL_SECONDS", 600),
             nonce_ttl_seconds=_int_env(env, "NONCE_TTL_SECONDS", 120),
             timestamp_skew_seconds=_int_env(env, "TIMESTAMP_SKEW_SECONDS", 60),
             max_failed_attempts=_int_env(env, "MAX_FAILED_ATTEMPTS", 5),

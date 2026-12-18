@@ -23,6 +23,12 @@ data_local/
 datasets/
 data_private/
 
+# Données d'évaluation (LFW/FVC2002) et manifeste : jamais commités.
+# On ne versionne que data/README.md (où déposer les fichiers).
+data/*
+!data/README.md
+data/chimeric_manifest.json
+
 # Données biométriques générées
 *.npy
 *.npz
@@ -64,3 +70,7 @@ Thumbs.db
 .idea/
 backend/tests/test_api_response_c.py
 evaluation/results/
+# Fichiers temporaires SQLite
+*.db-wal
+*.db-shm
+*.db-journal
