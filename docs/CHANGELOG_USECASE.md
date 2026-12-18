@@ -52,6 +52,16 @@ récupérés via curl car l'`urllib` de Python échouait en TLS ; cache
   rang-1 ≈ 0 (EER ≈ 0,58) ; fusion rang-1 = 0,978. Intervalles bootstrap 95 %.
   Résultats **indicatifs** (petite galerie chimérique, fusion optimiste).
   `rapport.md`/`rapport.pdf` §10 mis à jour avec ces chiffres réels.
+- **Correction d'interprétation** (§10 et §11, aucun chiffre ni CSV modifié) :
+  (1) la fusion (rang-1 0,978) améliore l'**empreinte seule** (0,357) mais **pas**
+  le **visage seul** (1,00) — poids 0,5/0,5 non optimisés, empreinte faible,
+  9,3 % de requêtes fusionnées rejetées en qualité ; la fusion **n'a pas démontré
+  de gain sur la meilleure modalité** (perspective : poids appris sur validation
+  séparée + meilleur extracteur). (2) Propriété de sécurité BioHash **illustrée**
+  (et non « démontrée ») : mauvaise clé → EER ≈ 0,5, rang-1 ≈ hasard 1/14 ≈ 0,07 ;
+  « clé compromise » = témoin, aucune attaque. (3) Métriques sur **captures
+  acceptées** (visage 15,8 % rejets) ; intervalles visage 1,00 [1,00–1,00]
+  **dégénérés** (petite galerie, ~46 requêtes).
 
 ## Baseline initiale (avant portage)
 

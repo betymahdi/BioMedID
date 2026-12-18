@@ -377,28 +377,41 @@ Intervalles = **bootstrap percentile 95 %** (graine fixée). Source :
 | fusion — BioHash, clé légitime | **0,026** [0,005–0,066] | **0,978** [0,935–1,00] |
 | fusion — BioHash, **mauvaise clé** | **0,574** [0,518–0,632] | **0,022** [0,00–0,065] |
 
-Le scénario **clé compromise** reproduit exactement la clé légitime (témoin,
+Le scénario **clé compromise** reproduit exactement la clé légitime (**témoin**,
 mêmes scores attendus) : EER et rang-1 identiques à la ligne « clé légitime » ;
-il ne simule aucune attaque. Taux de rejet qualité : visage 0,158, empreinte 0,
+il **ne simule aucune attaque**. Taux de rejet qualité : visage 0,158, empreinte 0,
 fusion 0,093.
+
+Ces métriques ne portent que sur les **captures acceptées par le contrôle
+qualité** (visage : **15,8 % de rejets**) : les images difficiles sont donc
+**exclues** du calcul. La galerie est minuscule (14 identités, ~46 requêtes
+visage) : les intervalles du visage (1,00 [1,00–1,00]) sont **dégénérés**
+(saturés) pour cette raison, pas le signe d'une fiabilité réelle.
 
 **Lecture.** (1) Sous **clé légitime**, le BioHash **préserve** la discrimination
 (visage EER ≈ 0,003 et rang-1 = 1,00, quasi identiques au sans-BioHash). (2) La
-**mauvaise clé effondre** la reconnaissance (EER ≈ 0,5–0,58, rang-1 ≈ 0–0,08) :
-c'est la **propriété de sécurité** (unlinkabilité/révocabilité) démontrée sur
-données réelles. (3) L'**empreinte seule** est faible (FingerCode simplifié +
-jeu chimérique + petite galerie), mais la **fusion** redresse fortement le
-rang-1 (0,978) — à lire avec la mise en garde ci-dessus.
+**mauvaise clé effondre** la reconnaissance (EER ≈ 0,5, rang-1 ≈ le hasard
+1/14 ≈ 0,07) : cela **illustre** la **propriété de sécurité** (unlinkabilité/
+révocabilité) sur données réelles — « illustre » et non « prouve », vu la taille
+du jeu, et le scénario « clé compromise » reste un **témoin** sans attaque. (3)
+La **fusion** (rang-1 0,978) **améliore fortement l'empreinte seule** (0,357)
+mais **n'améliore pas le visage seul** (1,00) sur ce jeu. Explications : empreinte
+faible (FingerCode simplifié, petite galerie, FVC « B »), **poids égaux 0,5/0,5
+non optimisés**, et contrôle qualité qui **rejette 9,3 % des requêtes
+fusionnées**. La fusion **n'a donc pas démontré de gain sur la meilleure
+modalité**. Perspectives : **apprendre les poids sur un jeu de validation
+séparé** et utiliser un **meilleur extracteur d'empreintes**.
 
 ### 10.3 Robustesse du harnais
 
 Au-delà des mesures réelles ci-dessus, le **protocole** et les **calculs** de
 métriques sont aussi validés par des tests sur vecteurs **synthétiques
 étiquetés** (clé légitime qui discrimine, mauvaise clé qui effondre, fusion). La
-**propriété de sécurité du BioHash** est donc démontrée **deux fois** : sur jeu
-synthétique contrôlé **et** sur données réelles (§10.2). Ce qui reste indicatif
-n'est pas la propriété de sécurité mais la **performance opérationnelle**
-(petite galerie chimérique).
+**propriété de sécurité du BioHash** est ainsi **illustrée** à la fois sur jeu
+synthétique contrôlé **et** sur données réelles (§10.2) — « illustrée » plutôt
+que « prouvée », la galerie réelle étant trop petite pour une preuve statistique.
+La **performance opérationnelle** (petite galerie chimérique) reste, elle, purement
+indicative.
 
 ---
 
@@ -419,7 +432,20 @@ n'est pas la propriété de sécurité mais la **performance opérationnelle**
   **fusion est probablement optimiste**. D'où les **intervalles bootstrap** et
   l'avertissement systématique sur la taille de galerie.
 - **Petite galerie** + **jeux chimériques** : l'EER et surtout la **fusion**
-  seront **optimistes** ; ne pas extrapoler à l'opérationnel.
+  sont **optimistes** ; ne pas extrapoler à l'opérationnel. Les métriques ne
+  portent que sur les **captures acceptées** par le contrôle qualité (visage :
+  **15,8 % de rejets**), donc les images difficiles sont **exclues** ; les
+  intervalles du visage (1,00 [1,00–1,00]) sont **dégénérés** du fait de la
+  petite galerie (~46 requêtes), pas une fiabilité réelle.
+- **La fusion n'a pas démontré de gain sur la meilleure modalité** : elle
+  améliore l'empreinte seule (rang-1 0,357 → 0,978) mais **pas** le visage seul
+  (déjà 1,00). Causes : empreinte faible, **poids 0,5/0,5 non optimisés**,
+  **9,3 %** de requêtes fusionnées rejetées en qualité. Perspective : apprendre
+  les poids sur un **jeu de validation séparé** + meilleur extracteur d'empreintes.
+- **Propriété de sécurité illustrée, non prouvée** : la mauvaise clé effondre la
+  reconnaissance (EER ≈ 0,5, rang-1 ≈ hasard 1/14 ≈ 0,07), mais la galerie est
+  trop petite pour une preuve statistique ; le scénario « clé compromise » est un
+  **témoin** et ne simule aucune attaque.
 - **FingerCode simplifié** (point de référence = centroïde du premier plan) :
   suffisant pour la démonstration, pas un moteur d'empreinte de production.
 - **Mono-hôpital** : aucune garantie inter-établissements n'est implémentée.
