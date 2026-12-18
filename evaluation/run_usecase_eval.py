@@ -30,9 +30,50 @@ _MANIFEST = _ROOT / "data" / "chimeric_manifest.json"
 
 CSV_COLUMNS = [
     "experiment", "modality", "biohash", "key_scenario",
-    "gallery_size", "seed", "n_bits", "EER", "rank1",
+    "gallery_size", "seed", "n_bits",
+    "EER", "EER_ci_low", "EER_ci_high", "rank1", "rank1_ci_low", "rank1_ci_high",
     "FAR_at_eer", "FRR_at_eer", "quality_reject_rate", "degraded_correct", "degraded_inconclusive",
 ]
+
+
+def _bootstrap_eer_ci(genuine, impostor, *, seed: int, n_boot: int = 1000, alpha: float = 0.05):
+    """IC bootstrap (percentile) de l'EER — rééchantillonne genuine/impostor avec remise.
+
+    Graine fixée (reproductible). Indispensable à N ≈ 20 : l'EER ponctuel ne doit
+    jamais être présenté sans cet intervalle (galerie chimérique minuscule).
+    """
+    import numpy as np
+
+    from evaluation.usecase.metrics import far_frr_curve
+    g = np.asarray(genuine, dtype=float)
+    im = np.asarray(impostor, dtype=float)
+    if g.size < 2 or im.size < 2:
+        return None
+    rng = np.random.default_rng(seed)
+    eers = []
+    for _ in range(n_boot):
+        gb = g[rng.integers(0, g.size, g.size)]
+        ib = im[rng.integers(0, im.size, im.size)]
+        try:
+            eers.append(far_frr_curve(gb, ib).eer)
+        except ValueError:
+            continue
+    if len(eers) < 2:
+        return None
+    lo, hi = np.quantile(eers, [alpha / 2, 1 - alpha / 2])
+    return round(float(lo), 4), round(float(hi), 4)
+
+
+def _bootstrap_rank1_ci(hits, *, seed: int, n_boot: int = 1000, alpha: float = 0.05):
+    """IC bootstrap (percentile) du taux de rang-1 — rééchantillonne les succès avec remise."""
+    import numpy as np
+    arr = np.asarray([1.0 if h else 0.0 for h in hits], dtype=float)
+    if arr.size < 2:
+        return None
+    rng = np.random.default_rng(seed + 777)
+    means = [arr[rng.integers(0, arr.size, arr.size)].mean() for _ in range(n_boot)]
+    lo, hi = np.quantile(means, [alpha / 2, 1 - alpha / 2])
+    return round(float(lo), 4), round(float(hi), 4)
 
 
 def _write_todo_scaffold(reason: str, seed: int, n_bits: int) -> None:
@@ -50,7 +91,9 @@ def _write_todo_scaffold(reason: str, seed: int, n_bits: int) -> None:
                 rows.append({
                     "experiment": f"{modality}_{biohash}_{scenario}", "modality": modality,
                     "biohash": biohash, "key_scenario": scenario, "gallery_size": "à mesurer",
-                    "seed": seed, "n_bits": n_bits, "EER": "à mesurer", "rank1": "à mesurer",
+                    "seed": seed, "n_bits": n_bits, "EER": "à mesurer",
+                    "EER_ci_low": "à mesurer", "EER_ci_high": "à mesurer", "rank1": "à mesurer",
+                    "rank1_ci_low": "à mesurer", "rank1_ci_high": "à mesurer",
                     "FAR_at_eer": "à mesurer", "FRR_at_eer": "à mesurer",
                     "quality_reject_rate": "à mesurer", "degraded_correct": "à mesurer",
                     "degraded_inconclusive": "à mesurer",
@@ -91,9 +134,13 @@ def _extract_features(manifest: dict):
     face = {"enroll": {}, "queries": [], "quality": [0, 0]}
     finger = {"enroll": {}, "queries": [], "quality": [0, 0]}
 
-    for ident in manifest["identities"]:
+    # Identités enrôlées (galerie) + identités réservées « non enrôlées » (cas
+    # « non concluant » : enroll_count == 0 -> uniquement des requêtes, jamais
+    # ajoutées à la galerie). On trace clairement les deux rôles.
+    for ident in manifest["identities"] + manifest.get("non_enrolled", []):
         cid = ident["chimeric_id"]
         n_enroll = ident.get("enroll_count", 2)
+        enrolled = n_enroll > 0
 
         # --- Visage (LFW) ---
         face_tmpls = []
@@ -107,10 +154,13 @@ def _extract_features(manifest: dict):
                 face_tmpls.append(deserialize_template(t.template_bytes).numpy().astype("float32"))
             except FaceError:
                 face["quality"][0] += 1
-        if len(face_tmpls) >= n_enroll + 1:
+        if enrolled and len(face_tmpls) >= n_enroll + 1:
             face["enroll"][cid] = face_tmpls[:n_enroll]
             for q in face_tmpls[n_enroll:]:
                 face["queries"].append((cid, q))
+        elif not enrolled:
+            for q in face_tmpls:
+                face["queries"].append((cid, q))  # jamais dans la galerie -> impostor/non concluant
 
         # --- Empreinte (FVC2002) ---
         finger_tmpls = []
@@ -124,9 +174,12 @@ def _extract_features(manifest: dict):
                 finger_tmpls.append(deserialize_fingercode(t.template_bytes))
             except FingerprintError:
                 finger["quality"][0] += 1
-        if len(finger_tmpls) >= n_enroll + 1:
+        if enrolled and len(finger_tmpls) >= n_enroll + 1:
             finger["enroll"][cid] = finger_tmpls[:n_enroll]
             for q in finger_tmpls[n_enroll:]:
+                finger["queries"].append((cid, q))
+        elif not enrolled:
+            for q in finger_tmpls:
                 finger["queries"].append((cid, q))
 
     return {"face": face, "fingerprint": finger}
@@ -162,6 +215,21 @@ def _run(seed: int, n_bits: int) -> int:
         _write_todo_scaffold(f"Extraction impossible : {exc}", seed, n_bits)
         return 2
 
+    # Vérifie (sans muter) que la galerie est identique entre modalités : sur des
+    # identités chimériques réelles, chaque sujet a visage ET doigt, donc les
+    # galeries coïncident et la fusion (intersection) couvre la même galerie.
+    g_face = len(feats["face"]["enroll"])
+    g_finger = len(feats["fingerprint"]["enroll"])
+    if g_face != g_finger:
+        print(f"[galerie] AVERTISSEMENT : galeries différentes (visage={g_face}, "
+              f"empreinte={g_finger}). La fusion utilise l'intersection des sujets ; "
+              "pour des métriques strictement comparables, enrôler les mêmes identités "
+              "dans les deux modalités.")
+    else:
+        print(f"[galerie] taille identique visage/empreinte/fusion : {g_face} identités.")
+    print(manifest.get("warning", ""))
+    print(f"[évaluation] graine={seed}, n_bits={n_bits}, galerie visage={g_face}, empreinte={g_finger}.")
+
     rng_key = np.random.default_rng(seed).bytes
     legit = rng_key(32)
     wrong = np.random.default_rng(seed + 1).bytes(32)
@@ -173,6 +241,8 @@ def _run(seed: int, n_bits: int) -> int:
         genuine, impostor, hits = genuine_impostor_rank1(scores)
         gallery_size = len(scores[0][1]) if scores else 0
         m = far_frr_curve(genuine, impostor) if len(genuine) and len(impostor) else None
+        eer_ci = _bootstrap_eer_ci(genuine, impostor, seed=seed) if m else None
+        rank1_ci = _bootstrap_rank1_ci(hits, seed=seed) if hits else None
         experiment = f"{modality}_{biohash}_{scenario}"
         correct = inconclusive = "n/a"
         if modality != "fusion" and biohash == "on" and scores:
@@ -194,7 +264,11 @@ def _run(seed: int, n_bits: int) -> int:
             "degraded_correct": correct, "degraded_inconclusive": inconclusive,
             "key_scenario": scenario, "gallery_size": gallery_size, "seed": seed, "n_bits": n_bits,
             "EER": round(m.eer, 4) if m else "à mesurer",
+            "EER_ci_low": eer_ci[0] if eer_ci else "à mesurer",
+            "EER_ci_high": eer_ci[1] if eer_ci else "à mesurer",
             "rank1": round(rank1_rate(hits), 4) if hits else "à mesurer",
+            "rank1_ci_low": rank1_ci[0] if rank1_ci else "à mesurer",
+            "rank1_ci_high": rank1_ci[1] if rank1_ci else "à mesurer",
             "FAR_at_eer": round(float(m.far[np.argmin(np.abs(m.far - m.frr))]), 4) if m else "à mesurer",
             "FRR_at_eer": round(float(m.frr[np.argmin(np.abs(m.far - m.frr))]), 4) if m else "à mesurer",
             "quality_reject_rate": round(quality_reject_rate(*quality), 4) if quality[1] else "à mesurer",
