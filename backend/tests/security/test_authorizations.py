@@ -49,7 +49,7 @@ def svc():
 # --- Décision 1 : création + consommation ---
 def test_medecin_autorise_et_agent_consomme(svc):
     service, _ = svc
-    auth_id = service.create_search_authorization(DOCTOR, "CASE_1", "urgence vitale")
+    auth_id = service.create_search_authorization(DOCTOR, "CASE_1", "urgence vitale", agent_id="STF_ag", hospital_id="HOP_DEMO")
     row = service.require_search_authorization("CASE_1", auth_id, AGENT)
     assert row["case_id"] == "CASE_1"
 
@@ -58,20 +58,20 @@ def test_mfa_obligatoire_pour_autoriser(svc):
     service, _ = svc
     doc_sans_mfa = Actor(staff_id="STF_doc", role=Role.DOCTOR, mfa_satisfied=False)
     with pytest.raises(MfaRequiredError):
-        service.create_search_authorization(doc_sans_mfa, "CASE_1", "raison")
+        service.create_search_authorization(doc_sans_mfa, "CASE_1", "raison", agent_id="STF_ag", hospital_id="HOP_DEMO")
 
 
 def test_justification_vide_refusee(svc):
     service, _ = svc
     with pytest.raises(InputValidationError):
-        service.create_search_authorization(DOCTOR, "CASE_1", "   ")
+        service.create_search_authorization(DOCTOR, "CASE_1", "   ", agent_id="STF_ag", hospital_id="HOP_DEMO")
 
 
 # --- T26 : séparation des rôles ---
 def test_agent_ne_peut_pas_autoriser(svc):
     service, _ = svc
     with pytest.raises(AuthorizationError):
-        service.create_search_authorization(AGENT, "CASE_1", "raison")
+        service.create_search_authorization(AGENT, "CASE_1", "raison", agent_id="STF_ag", hospital_id="HOP_DEMO")
 
 
 def test_agent_ne_peut_pas_demander_resume(svc):
@@ -90,14 +90,14 @@ def test_recherche_sans_autorisation_refusee(svc):
 # --- T15 / T28 : IDOR, réutilisation, expiration ---
 def test_idor_autre_case_id_refuse(svc):
     service, _ = svc
-    auth_id = service.create_search_authorization(DOCTOR, "CASE_A", "urgence")
+    auth_id = service.create_search_authorization(DOCTOR, "CASE_A", "urgence", agent_id="STF_ag", hospital_id="HOP_DEMO")
     with pytest.raises(SearchNotAuthorizedError):
         service.require_search_authorization("CASE_B", auth_id, AGENT)
 
 
 def test_reutilisation_refusee(svc):
     service, _ = svc
-    auth_id = service.create_search_authorization(DOCTOR, "CASE_1", "urgence")
+    auth_id = service.create_search_authorization(DOCTOR, "CASE_1", "urgence", agent_id="STF_ag", hospital_id="HOP_DEMO")
     service.require_search_authorization("CASE_1", auth_id, AGENT)
     with pytest.raises(AuthorizationAlreadyUsedError):
         service.require_search_authorization("CASE_1", auth_id, AGENT)
@@ -106,14 +106,14 @@ def test_reutilisation_refusee(svc):
 def test_autorisation_expiree_refusee(svc):
     service, _ = svc
     past = time.time() - 10
-    auth_id = service.create_search_authorization(DOCTOR, "CASE_1", "urgence", ttl=1, now=past)
+    auth_id = service.create_search_authorization(DOCTOR, "CASE_1", "urgence", agent_id="STF_ag", hospital_id="HOP_DEMO", ttl=1, now=past)
     with pytest.raises(AuthorizationExpiredError):
         service.require_search_authorization("CASE_1", auth_id, AGENT)
 
 
 def test_medecin_suspendu_bloque_la_recherche(svc):
     service, conn = svc
-    auth_id = service.create_search_authorization(DOCTOR, "CASE_1", "urgence")
+    auth_id = service.create_search_authorization(DOCTOR, "CASE_1", "urgence", agent_id="STF_ag", hospital_id="HOP_DEMO")
     conn.execute("UPDATE staff SET status='suspended' WHERE staff_id='STF_doc'")
     conn.commit()
     with pytest.raises(SearchNotAuthorizedError):
@@ -127,7 +127,7 @@ def test_consommation_atomique_concurrence(tmp_path):
     conn = open_security_db(db)
     _seed_doctor(conn)
     service = AuthorizationService(conn, settings, AuditLogger(conn, settings))
-    auth_id = service.create_search_authorization(DOCTOR, "CASE_1", "urgence")
+    auth_id = service.create_search_authorization(DOCTOR, "CASE_1", "urgence", agent_id="STF_ag", hospital_id="HOP_DEMO")
 
     results = []
     barrier = threading.Barrier(2)
@@ -196,7 +196,7 @@ def test_resume_candidat_sans_consentement_refuse(svc):
 def test_deux_decisions_distinctes_et_lecture_resume(svc):
     service, conn = svc
     # Décision 1
-    auth_id = service.create_search_authorization(DOCTOR, "CASE_1", "urgence")
+    auth_id = service.create_search_authorization(DOCTOR, "CASE_1", "urgence", agent_id="STF_ag", hospital_id="HOP_DEMO")
     service.require_search_authorization("CASE_1", auth_id, AGENT)
     # Résultat de recherche réellement obtenu, enregistré côté serveur (provenance).
     service.record_search_result(

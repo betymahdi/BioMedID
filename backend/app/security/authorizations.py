@@ -68,15 +68,16 @@ class AuthorizationService:
     # ------------------------------------------------------------------
     def create_search_authorization(
         self, doctor: Actor, case_id: str, medical_reason: str,
-        *, agent_id: str | None = None, hospital_id: str | None = None,
+        *, agent_id: str, hospital_id: str,
         purpose: str = DEFAULT_PURPOSE, pending: bool = False, attested: bool = False,
         ttl: int | None = None, now: float | None = None,
     ) -> str:
         """Le médecin autorise AVANT toute recherche une recherche 1:N liée à un
         ``case_id``, un **agent désigné**, un **hôpital** et une **finalité**.
 
-        ``pending=True`` crée un brouillon (``pending``) à confirmer via
-        ``activate_authorization`` ; par défaut l'autorisation est ``active``.
+        ``agent_id`` et ``hospital_id`` sont **obligatoires** (défense en
+        profondeur) : plus de « NULL = non restreint ». ``pending=True`` crée un
+        brouillon (``pending``) à confirmer via ``activate_authorization``.
         """
         require_permission(doctor.role, Permission.AUTHORIZE_SEARCH)
         _require_mfa(doctor)
@@ -86,10 +87,14 @@ class AuthorizationService:
             raise InputValidationError("Justification médicale obligatoire")
         if not isinstance(purpose, str) or not purpose.strip():
             raise InputValidationError("Finalité obligatoire")
+        # Défense en profondeur : agent désigné et hôpital obligatoires, jamais NULL.
+        if not isinstance(agent_id, str) or not agent_id.strip():
+            raise InputValidationError("agent_id (agent désigné) obligatoire")
+        if not isinstance(hospital_id, str) or not hospital_id.strip():
+            raise InputValidationError("hospital_id obligatoire")
         # §3.c : le compte qui autorise ≠ le compte qui capture.
-        if agent_id is not None and agent_id == doctor.staff_id:
+        if agent_id == doctor.staff_id:
             raise AuthorizationError("Le médecin qui autorise ne peut pas être l'agent de capture")
-        hospital_id = hospital_id if hospital_id is not None else doctor.hospital_id
         now = time.time() if now is None else now
         ttl = self._settings.authorization_ttl_seconds if ttl is None else ttl
         if attested:
@@ -146,6 +151,30 @@ class AuthorizationService:
             outcome="success", authorization_id=authorization_id,
         )
 
+    def revoke_incomplete_authorizations(self, *, now: float | None = None) -> int:
+        """Migration de défense en profondeur : révoque (audité) toute autorisation
+        ``pending``/``active`` **sans agent_id ou sans hospital_id** (donnée d'une
+        version antérieure où ``NULL = non restreint``). Idempotente (ne touche que
+        les statuts non terminaux). Renvoie le nombre d'autorisations révoquées.
+        """
+        now = time.time() if now is None else now
+        rows = self._conn.execute(
+            "SELECT authorization_id, case_id FROM search_authorizations "
+            "WHERE status IN ('pending', 'active') AND (agent_id IS NULL OR hospital_id IS NULL)"
+        ).fetchall()
+        for row in rows:
+            self._conn.execute(
+                "UPDATE search_authorizations SET status = 'revoked' WHERE authorization_id = ?",
+                (row["authorization_id"],),
+            )
+            self._audit.record(
+                AuditAction.AUTHORIZATION_REVOKED, actor="system-migration", role="system",
+                outcome="revoked", reason_code="INCOMPLETE_BINDING",
+                case_id=row["case_id"], authorization_id=row["authorization_id"],
+            )
+        self._conn.commit()
+        return len(rows)
+
     # ------------------------------------------------------------------
     # Contrôles pour l'agent des urgences (RBAC + liaison + cycle de vie)
     # ------------------------------------------------------------------
@@ -168,11 +197,16 @@ class AuthorizationService:
         if row is None or row["case_id"] != case_id:
             self._audit_refuse(agent, case_id, authorization_id,
                                SearchNotAuthorizedError("Aucune autorisation valide pour ce cas"))
-        # §3.a : agent désigné et hôpital (anti-IDOR). NULL = non restreint (compat).
-        if row["agent_id"] is not None and row["agent_id"] != agent.staff_id:
+        # Défense en profondeur : agent et hôpital OBLIGATOIRES. Une autorisation
+        # dont agent_id ou hospital_id est NULL (ancienne donnée) est refusée.
+        if row["agent_id"] is None or row["hospital_id"] is None:
+            self._audit_refuse(agent, case_id, authorization_id,
+                               SearchNotAuthorizedError("Autorisation incomplète (agent/hôpital manquant)"))
+        # §3.a : agent désigné et hôpital (anti-IDOR).
+        if row["agent_id"] != agent.staff_id:
             self._audit_refuse(agent, case_id, authorization_id,
                                SearchNotAuthorizedError("Agent non désigné pour cette autorisation"))
-        if row["hospital_id"] is not None and row["hospital_id"] != agent.hospital_id:
+        if row["hospital_id"] != agent.hospital_id:
             self._audit_refuse(agent, case_id, authorization_id,
                                SearchNotAuthorizedError("Autorisation d'un autre hôpital"))
         doctor = self._conn.execute(

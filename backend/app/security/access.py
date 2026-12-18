@@ -57,7 +57,7 @@ class SecurityServices:
     @classmethod
     def build(cls, conn: sqlite3.Connection, settings: SecuritySettings) -> SecurityServices:
         audit = AuditLogger(conn, settings)
-        return cls(
+        services = cls(
             conn=conn,
             settings=settings,
             audit=audit,
@@ -66,6 +66,10 @@ class SecurityServices:
             replay=ReplayGuard(conn, settings),
             crypto=TemplateCrypto(settings),
         )
+        # Défense en profondeur : purge (auditée) des autorisations héritées sans
+        # agent/hôpital. Idempotent : no-op sur une base déjà conforme.
+        services.authz.revoke_incomplete_authorizations()
+        return services
 
 
 def decrypt_active_references(crypto: TemplateCrypto, encrypted_records: list[dict]) -> list[dict]:

@@ -101,7 +101,8 @@ def build_security_router(services: SecurityServices, cases: CasePolicy, *,
             raise InputValidationError("Vérifiez l’agent désigné et le motif")
         services.auth.verify_fresh_code(actor.staff_id, body.code, ip=client_ip(request))
         authorization_id = services.authz.create_search_authorization(
-            actor, body.case_id, body.medical_reason, agent_id=body.agent_id, attested=True
+            actor, body.case_id, body.medical_reason,
+            agent_id=body.agent_id, hospital_id=actor.hospital_id, attested=True,
         )
         return {"authorization_id": authorization_id}
 

@@ -60,7 +60,8 @@ def test_t17_aucune_donnee_sensible_dans_l_audit():
     auth.complete_login(partial, pyotp.TOTP(secret).at(int(now)), now=now)
 
     doctor = Actor(staff_id="STF_doc", role=Role.DOCTOR, mfa_satisfied=True)
-    auth_id = authz.create_search_authorization(doctor, "CASE_1", "urgence vitale secret-medical")
+    auth_id = authz.create_search_authorization(
+        doctor, "CASE_1", "urgence vitale secret-medical", agent_id="STF_ag", hospital_id="HOP_DEMO")
     agent = Actor(staff_id="STF_ag", role=Role.EMERGENCY_AGENT, mfa_satisfied=True)
     authz.require_search_authorization("CASE_1", auth_id, agent)
 

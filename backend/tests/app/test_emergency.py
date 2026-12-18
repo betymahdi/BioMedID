@@ -249,7 +249,7 @@ def test_reverifier_avant_lecture(ctx, action):
         ctx.emergency.record_followup(DOCTOR, case, opposed=True)
     else:
         new = ctx.services.authz.create_search_authorization(
-            DOCTOR, case, "test", agent_id=AGENT.staff_id, attested=True)
+            DOCTOR, case, "test", agent_id=AGENT.staff_id, hospital_id=AGENT.hospital_id, attested=True)
         ctx.emergency.run_emergency_search(AGENT, authorization_id=new, nonce="two", **query)
     with pytest.raises(SummaryAccessError):
         ctx.emergency.read_summary(DOCTOR, case, pid, grant)

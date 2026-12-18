@@ -340,12 +340,6 @@ class EmergencyService:
     # ------------------------------------------------------------------
     # Helpers internes
     # ------------------------------------------------------------------
-    def _candidate_is_active(self, candidate_id: str) -> bool:
-        """Le patient candidat est-il ACTIF ? (cohérence provenance/dossier, §3.f)"""
-        with self._sf() as session:
-            patient = session.get(Patient, candidate_id)
-            return patient is not None and patient.status == "active"
-
     def _decrypt_biohash_gallery(self, hospital_id: str, modality: str) -> list[dict]:
         encrypted = self._enroll.active_references(hospital_id, modality)
         active = decrypt_active_references(self._sec.crypto, encrypted)
