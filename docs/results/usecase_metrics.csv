@@ -1,13 +1,13 @@
-experiment,modality,biohash,key_scenario,gallery_size,seed,n_bits,EER,rank1,FAR_at_eer,FRR_at_eer,quality_reject_rate
-face_off_n/a,face,off,n/a,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
-face_on_legit,face,on,legit,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
-face_on_wrong_key,face,on,wrong_key,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
-face_on_compromised_key,face,on,compromised_key,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
-fingerprint_off_n/a,fingerprint,off,n/a,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
-fingerprint_on_legit,fingerprint,on,legit,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
-fingerprint_on_wrong_key,fingerprint,on,wrong_key,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
-fingerprint_on_compromised_key,fingerprint,on,compromised_key,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
-fusion_off_n/a,fusion,off,n/a,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
-fusion_on_legit,fusion,on,legit,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
-fusion_on_wrong_key,fusion,on,wrong_key,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
-fusion_on_compromised_key,fusion,on,compromised_key,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
+experiment,modality,biohash,key_scenario,gallery_size,seed,n_bits,EER,EER_ci_low,EER_ci_high,rank1,rank1_ci_low,rank1_ci_high,FAR_at_eer,FRR_at_eer,quality_reject_rate,degraded_correct,degraded_inconclusive
+face_off_n/a,face,off,n/a,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
+face_on_legit,face,on,legit,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
+face_on_wrong_key,face,on,wrong_key,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
+face_on_compromised_key,face,on,compromised_key,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
+fingerprint_off_n/a,fingerprint,off,n/a,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
+fingerprint_on_legit,fingerprint,on,legit,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
+fingerprint_on_wrong_key,fingerprint,on,wrong_key,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
+fingerprint_on_compromised_key,fingerprint,on,compromised_key,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
+fusion_off_n/a,fusion,off,n/a,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
+fusion_on_legit,fusion,on,legit,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
+fusion_on_wrong_key,fusion,on,wrong_key,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer
+fusion_on_compromised_key,fusion,on,compromised_key,à mesurer,42,256,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer,à mesurer

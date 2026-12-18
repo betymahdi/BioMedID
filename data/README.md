@@ -16,21 +16,48 @@ Récupéré automatiquement par `scripts/prepare_data.py` via
 - Usage : **recherche**. Citer/attribuer LFW dans le rapport.
 - Rien à déposer ici manuellement.
 
-## 2. FVC2002 DB1/DB2 (empreintes) — dépôt manuel
+## 2. FVC2002 (empreintes) — échantillons « B » publics
 
-**Non téléchargeable automatiquement.** Après avoir obtenu l'accès FVC2002
-(Fingerprint Verification Competition 2002), placez les images ainsi :
+**Source officielle :** FVC2002, Biometric System Lab (BioLab), Université de
+Bologne — page de téléchargement <http://bias.csr.unibo.it/fvc2002/download.asp>,
+fichiers sous <http://bias.csr.unibo.it/fvc2002/Downloads/>.
+
+**Nature « échantillon B ».** Seuls les **sets « B »** sont en libre accès :
+**fingers 101 à 110 (10 doigts) × 8 impressions = 80 images par base**. Les sets
+« A » (100 doigts, le vrai benchmark) **ne sont pas** en libre accès. Ne pas
+chercher d'autre source non officielle.
+
+**Capteurs (différents selon la base — page officielle « databases ») :**
+
+| Base | Capteur / technologie | Taille image | Résolution |
+|---|---|---|---|
+| DB1 | optique — Identix *TouchView II* | 388×374 | 500 dpi |
+| DB2 | optique — Biometrika *FX2000* | 296×560 | 569 dpi |
+| DB3 | capacitif — Precise Biometrics *100 SC* | 300×300 | 500 dpi |
+| DB4 | **synthétique** — *SFinGe v2.51* | 288×384 | ~500 dpi |
+
+**Arborescence attendue** (noms réels des archives, déjà en place après
+téléchargement) :
 
 ```
-data/FVC2002/DB1/101_1.tif   (doigt 101, impression 1)
-data/FVC2002/DB1/101_2.tif
-data/FVC2002/DB2/101_1.tif
-...
+data/FVC2002/DB1_B/101_1.tif   (doigt 101, impression 1)
+data/FVC2002/DB1_B/101_2.tif
+data/FVC2002/DB2_B/101_1.tif
+data/FVC2002/DB3_B/...
+data/FVC2002/DB4_B/...
 ```
 
-- Nommage attendu : `<doigt>_<impression>.<ext>` (`.tif`, `.bmp` ou `.png`).
-- Source / conditions : FVC2002 (Biometric System Lab, Université de Bologne).
-  **Respecter les conditions d'usage académiques** ; les noter dans le rapport.
+- Nommage : `<doigt>_<impression>.tif` (10 doigts `101..110`, 8 impressions).
+- Téléchargement (B seulement) :
+  ```bash
+  curl -O http://bias.csr.unibo.it/fvc2002/Downloads/DB1_B.zip   # et DB2_B, DB3_B, DB4_B
+  ```
+- **Licence / conditions d'usage :** la page officielle n'indique **aucune
+  licence explicite** ; elle porte seulement la mention de copyright
+  **« © 2001-2002 BioLab - University of Bologna »** et précise que le set B a été
+  « made available to the participants to allow parameter tuning ». Contact :
+  `fvc@unibo.it`. **À citer dans le rapport** : FVC2002 (Maio, Maltoni, Cappelli,
+  Wayman, Jain, *ICPR 2002*).
 
 ## 3. Yale Faces — test rapide uniquement
 
@@ -41,20 +68,29 @@ pipeline. Déposez sous `data/Yale/` si vous l'utilisez.
 
 ```bash
 # 1) construit data/chimeric_manifest.json (annonce ce qui manque, sans rien inventer)
-python scripts/prepare_data.py --faces 100 --seed 42
+python scripts/prepare_data.py --seed 42                 # plan principal : DB1_B + DB2_B
+python scripts/prepare_data.py --seed 42 --plan secondaire   # 4 bases (capteurs hétérogènes)
 
 # 2) extrait les features, lance les expériences, écrit docs/results/
 python evaluation/run_usecase_eval.py --seed 42 --n-bits 256
 ```
 
-L'étape 2 nécessite en plus `torch` + `facenet-pytorch` (extraction visage
-FaceNet). Sans eux, le script écrit un **scaffold « à mesurer »** et explique ce
-qui manque, sans produire de chiffre inventé.
+On n'impose **jamais** 100 identités : la galerie suit le nombre de doigts
+réellement présents (≈ 10 par base). `--faces` / `--fingers` plafonnent sans
+gonfler. L'étape 2 nécessite en plus `torch` + `facenet-pytorch` (extraction
+visage FaceNet, **Python 3.12** pour `torch==2.2.2`). Sans eux, le script écrit un
+**scaffold « à mesurer »** et explique ce qui manque, sans produire de chiffre
+inventé.
 
 ## Protocole (rappel §5)
 
-- 2 captures/identité pour l'enrôlement, le reste en requêtes.
-- ~30 personnes **non enrôlées** → cas « non concluant ».
+- **Plan principal** : DB1_B + DB2_B (capteurs optiques), ≈ 20 identités chimériques.
+- **Plan secondaire** (séparé) : les 4 bases, ≈ 40 identités — **capteurs
+  hétérogènes, DB4 synthétique**, résultats purement indicatifs.
+- 2 captures/identité pour l'enrôlement (`--enroll`), le reste en requêtes.
+- ≈ 6 identités **non enrôlées** (`--non-enrolled`, 5 à 10) → cas « non concluant ».
 - Impostors croisés (visage X / empreinte Y) → cas « désaccord ».
-- Mode dégradé + requêtes dégradées (flou/bruit, étiquetées).
-- Graine et taille de galerie reportées dans `docs/results/usecase_metrics.csv`.
+- Mode dégradé + requêtes dégradées (étiquetées).
+- Graine, **taille de galerie réelle** et **intervalles bootstrap** (EER, rang-1)
+  reportés dans `docs/results/usecase_metrics.csv`. Avertissement systématique :
+  « galerie de N identités : résultats indicatifs, intervalles larges ».
