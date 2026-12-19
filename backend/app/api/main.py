@@ -270,11 +270,11 @@ def create_app(ctx: AppContext) -> FastAPI:
                      grant_id: Annotated[str, Form()]) -> dict:
         return ctx.emergency.read_summary(actor, case_id, candidate_id, grant_id)
 
-    @app.post("/emergencies/{case_id}/temporary-identity")
-    def temporary_identity(case_id: str, actor: Doctor, _n: AntiReplay,
-                           label: Annotated[str, Form()], notes: Annotated[str, Form()] = "") -> dict:
-        temp_id = ctx.emergency.set_manual_identity(actor, case_id, label=label, notes=notes)
-        return {"case_id": case_id, "temporary_identity_id": temp_id}
+    @app.post("/emergencies/{case_id}/continue-without-biometrics")
+    def continue_without_biometrics(case_id: str, actor: Doctor, _n: AntiReplay) -> dict:
+        # §B.2 : ferme la recherche biométrique ; les soins continuent sans identification.
+        ctx.emergency.continue_without_biometrics(actor, case_id)
+        return {"case_id": case_id, "status": "closed"}
 
     # --- Frontend minimal (une page par rôle) ---
     if _FRONTEND_DIR.exists():

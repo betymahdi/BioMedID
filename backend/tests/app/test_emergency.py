@@ -208,13 +208,6 @@ def test_candidat_patient_suspendu_retrograde_avant_provenance(ctx):
         ctx.services.authz.request_summary_access(DOCTOR, "CASE_S", pid, reason="x", now=now)
 
 
-# --- Alternative non biométrique : saisie manuelle par le médecin ---
-def test_identite_temporaire_manuelle(ctx):
-    ctx.emergency.open_case(AGENT, "CASE_M")
-    temp_id = ctx.emergency.set_manual_identity(DOCTOR, "CASE_M", label="Inconnu n°7", notes="brun, 1m80")
-    assert temp_id.startswith("TMP_")
-
-
 def test_pas_de_recherche_sans_accord_specifique(ctx):
     from dataclasses import replace
     ctx.enroll_service.enroll_patient(ENR, captures={"face": _vec(512, 7)},

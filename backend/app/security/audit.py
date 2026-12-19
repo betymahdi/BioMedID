@@ -72,6 +72,7 @@ class AuditAction(str, Enum):
     CASE_INFORMED = "case_informed"
     CASE_OPPOSED = "case_opposed"
     TEMPORARY_IDENTITY = "temporary_identity"
+    CARE_WITHOUT_BIOMETRICS = "care_without_biometrics"
     QUALITY_REJECTED = "quality_rejected"
     ENROLLMENT = "enrollment"
     REFERENCE_SUSPENDED = "reference_suspended"

@@ -388,27 +388,22 @@ class EmergencyService:
             }
 
     # ------------------------------------------------------------------
-    # Alternative non biométrique : identité temporaire + saisie manuelle médecin
+    # §B : poursuivre les soins sans identification biométrique
     # ------------------------------------------------------------------
-    def set_manual_identity(self, doctor: Actor, case_id: str, *, label: str, notes: str = "",
-                            now: float | None = None) -> str:
-        """Le médecin saisit manuellement une identité temporaire (sans biométrie)."""
+    def continue_without_biometrics(self, doctor: Actor, case_id: str, *,
+                                    now: float | None = None) -> None:
+        """§B.2 : ferme la recherche biométrique du dossier. Les soins continuent
+        selon la procédure habituelle de l'hôpital ; aucun résumé n'est ouvert.
+        L'audit consigne la décision (sans donnée biométrique)."""
         require_permission(doctor.role, Permission.ACCESS_MEDICAL_SUMMARY)
-        if not isinstance(label, str) or not label.strip():
-            raise InputValidationError("Libellé d'identité temporaire obligatoire")
-        now = time.time() if now is None else now
-        temp_id = "TMP_" + uuid.uuid4().hex[:12]
         with self._sf() as session:
-            case = self._case(session, doctor, case_id)
-            session.add(TemporaryIdentity(temp_id=temp_id, case_id=case_id, label=label,
-                                          manual_notes=notes, created_at=now))
-            case.temporary_identity_id = temp_id
+            case = self._case(session, doctor, case_id)  # statut open/searched requis
+            case.status = "closed"
             session.commit()
         self._sec.audit.record(
-            AuditAction.TEMPORARY_IDENTITY, actor=doctor.staff_id, role=doctor.role,
-            outcome="manual_temp_identity", case_id=case_id, object_ref=temp_id,
+            AuditAction.CARE_WITHOUT_BIOMETRICS, actor=doctor.staff_id, role=doctor.role,
+            outcome="closed", case_id=case_id,
         )
-        return temp_id
 
     # ------------------------------------------------------------------
     # Helpers internes

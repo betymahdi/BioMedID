@@ -147,7 +147,8 @@ action("rights", async () => {
 const path = id => "/emergencies/" + encodeURIComponent(id);
 function describe(record) {
   const fallback = record.status === "searched" ? "Résultat expiré ou indisponible" :
-    record.status === "opposed" ? "Dossier bloqué" : "En attente de recherche";
+    record.status === "opposed" ? "Dossier bloqué" :
+    record.status === "closed" ? "Recherche fermée · soins sans biométrie" : "En attente de recherche";
   return [outcomes[record.outcome] || fallback,
     record.candidate_id, record.temporary_identity_id && "Identité temporaire · " + record.temporary_identity_id,
     record.degraded && "Mode dégradé · résultat limité à une modalité",
@@ -233,7 +234,7 @@ function hideSummary() {
 }
 function resetReview() {
   reviewCase = null; hideSummary(); show("decisions",false);
-  for (const id of ["authorize","summary","followup","manual"]) el(id).reset();
+  for (const id of ["authorize","summary","followup"]) el(id).reset();
   for (const id of ["review-info","decision","authorization"]) write(id,"");
   out("");
 }
@@ -316,10 +317,13 @@ action("summary",async () => {
 });
 action("hide",hideSummary);
 document.addEventListener("visibilitychange", () => { if (document.hidden) hideSummary(); });
-action("manual",async () => {
-  const data = new FormData(); data.set("label",value("doc_label"));
-  const result = await call(path(reviewCase.case_id)+"/temporary-identity",data);
-  await review(); out("Identité temporaire · "+result.temporary_identity_id);
+action("skip-biometrics",async () => {
+  const record = reviewCase;
+  if (!confirm("Poursuivre sans biométrie et fermer la recherche du dossier " + record.case_id + " ?")) return;
+  await call(path(record.case_id)+"/continue-without-biometrics");
+  if (reviewCase !== record) return;
+  out("Recherche fermée. Les soins continuent sans identification biométrique.");
+  await review();
 });
 action("followup",async () => {
   if (checked("opposed") && !confirm("Consigner l’opposition et bloquer ce cas ?")) return;

@@ -140,17 +140,17 @@
         </div>
       </div>
       <div class="grid">
-        <form class="card" id="manual">
-          <h3>Alternative sans biométrie</h3>
-          <label>Libellé temporaire<input id="doc_label" required maxlength="80"></label>
-          <button>Créer une identité temporaire</button>
-        </form>
+        <div class="card" id="no-biometrics">
+          <h3>Poursuivre sans biométrie</h3>
+          <p class="muted">Ferme la recherche biométrique. Les soins continuent selon la procédure habituelle de l’hôpital.</p>
+          <button type="button" id="skip-biometrics" class="secondary">Poursuivre sans biométrie</button>
+        </div>
         <form class="card" id="followup" hidden>
           <h3>Au réveil</h3>
-          <label><input type="checkbox" required id="notified"> Patient informé de la recherche et de ses droits</label>
-          <label><input type="checkbox" id="opposed"> Opposition à la poursuite de ce cas</label>
-          <p class="muted">L’opposition bloque les recherches et le résumé pour ce cas. Le retrait global se traite à l’enrôlement.</p>
-          <button>Consigner la réponse</button>
+          <label><input type="checkbox" required id="notified"> Patient informé</label>
+          <label><input type="checkbox" id="opposed"> Opposition à ce dossier</label>
+          <p class="muted">L’opposition bloque ce dossier.</p>
+          <button>Consigner</button>
         </form>
       </div>
     </div>
