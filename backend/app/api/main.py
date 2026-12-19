@@ -75,15 +75,14 @@ class ConsentRequest(BaseModel):
 
 class OpenRequest(BaseModel):
     case_id: str | None = None
+    # §1 : heure d'arrivée aux urgences (epoch secondes). Défaut serveur =
+    # maintenant ; jamais dans le futur (validé dans le service).
+    arrived_at: float | None = Field(default=None, ge=0)
 
 
 class FollowupRequest(BaseModel):
     informed: Literal[True]
     opposed: bool
-
-
-class CaptureRequest(BaseModel):
-    authorization_id: str = Field(min_length=1, max_length=80)
 
 
 def _captures_from_uploads(ctx: AppContext, face: UploadFile | None,
@@ -206,20 +205,23 @@ def create_app(ctx: AppContext) -> FastAPI:
     @app.post("/emergencies")
     def open_case(body: OpenRequest, actor: SearchAgent, _n: AntiReplay) -> dict:
         case_id = body.case_id or "CAS-" + uuid.uuid4().hex[:16]
-        ctx.emergency.open_case(actor, case_id)
-        return {"case_id": case_id, "opened_by": actor.staff_id, "status": "open"}
+        ctx.emergency.open_case(actor, case_id, arrived_at=body.arrived_at)
+        case = ctx.emergency.get_case(actor, case_id)
+        return {"case_id": case_id, "opened_by": actor.staff_id, "status": "open",
+                "arrived_at": case.arrived_at}
 
-    @app.post("/emergencies/{case_id}/check")
-    def check(case_id: str, body: CaptureRequest, actor: SearchAgent, _n: AntiReplay) -> dict:
-        expires = ctx.emergency.check_capture(actor, case_id, body.authorization_id)
-        return {"expires_at": expires}
+    @app.get("/emergencies/{case_id}/authorization-status")
+    def authorization_status(case_id: str, actor: SearchAgent) -> dict:
+        # §4 : l'agent sonde ce statut toutes les 3 s. Aucun identifiant exposé ;
+        # la capture se débloque quand status == "active" (temps restant fourni).
+        return ctx.emergency.authorization_status(actor, case_id)
 
     @uploads.post("/emergencies/search")
     def emergency_search(request: Request, actor: SearchAgent,
                          case_id: Annotated[str, Form(max_length=64)],
-                         authorization_id: Annotated[str, Form(max_length=80)],
                          degraded_reason: Annotated[str, Form(max_length=200)] = "",
                          face: UploadFile | None = None, fingerprint: UploadFile | None = None) -> dict:
+        # §4 : l'agent ne saisit PLUS d'autorisation ; le serveur la résout.
         def extract():
             try:
                 return _captures_from_uploads(ctx, face, fingerprint)
@@ -228,8 +230,8 @@ def create_app(ctx: AppContext) -> FastAPI:
                                           role=actor.role, case_id=case_id, outcome="retry")
                 raise
 
-        result = ctx.emergency.run_emergency_search(
-            actor, case_id=case_id, authorization_id=authorization_id, query_captures=extract,
+        result = ctx.emergency.run_search_for_agent(
+            actor, case_id=case_id, query_captures=extract,
             degraded_reason=degraded_reason, nonce=request.headers.get("X-Request-Id", ""),
             timestamp=_parse_timestamp(request.headers.get("X-Timestamp", "")),
         )
@@ -249,7 +251,8 @@ def create_app(ctx: AppContext) -> FastAPI:
         return {"case_id": case.case_id, "status": case.status, "outcome": case.outcome,
                 "opened_by": case.opened_by, "informed": case.informed_at is not None,
                 "candidate_id": case.candidate_id, "temporary_identity_id": case.temporary_identity_id,
-                "identity_status": "unconfirmed", "degraded": bool(case.degraded_reason)}
+                "identity_status": "unconfirmed", "degraded": bool(case.degraded_reason),
+                "arrived_at": case.arrived_at}
 
     @app.post("/emergencies/{case_id}/followup")
     def followup(case_id: str, body: FollowupRequest, actor: Doctor, _n: AntiReplay) -> dict:

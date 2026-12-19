@@ -76,17 +76,15 @@
         <h3>1 · Ouvrir ou reprendre un cas</h3>
         <form id="case-form">
           <label>Identifiant du cas<input id="em_case" maxlength="64" pattern="[A-Za-z0-9_\-]+" placeholder="Généré si vide"></label>
+          <label>Heure d’arrivée du patient<input id="em_arrived" type="datetime-local"></label>
           <div class="row"><button>Ouvrir un cas</button><button type="button" class="secondary" id="load-case">Charger le cas</button></div>
         </form>
         <p id="case-info"></p>
-        <form id="check" hidden>
-          <label>Autorisation à usage unique<input id="em_auth" placeholder="AUTH_…" autocomplete="off" required></label>
-          <button>Vérifier l’autorisation</button>
-        </form>
+        <p id="auth-status" class="muted">Ouvrez ou chargez un cas : la demande d’autorisation part automatiquement au médecin.</p>
       </div>
       <form id="search" class="card">
         <h3>2 · Recherche biométrique</h3>
-        <p id="validity">Vérifiez l’autorisation du médecin avant toute capture.</p>
+        <p id="validity">La capture se débloque seule dès que le médecin autorise. Aucun code à saisir.</p>
         <fieldset id="capture" disabled>
           <label>Visage<input type="file" id="em_face" name="face" accept="image/png,image/jpeg,image/webp"></label>
           <label>Empreinte<input type="file" id="em_finger" name="fingerprint" accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff"></label>
@@ -103,6 +101,11 @@
 
   <section id="doctor" class="tab" hidden>
     <h2>Décisions médicales</h2>
+    <div class="card" id="inbox">
+      <h3>À autoriser</h3>
+      <p class="muted">Demandes en attente de votre hôpital · actualisation automatique toutes les 3 s. Sélectionnez une demande pour l’examiner.</p>
+      <div id="inbox-list"><p class="muted">Aucune demande en attente.</p></div>
+    </div>
     <form class="card" id="review">
       <label>Identifiant transmis par les urgences<input id="doc_case" required maxlength="64"></label>
       <button>Consulter le cas</button>
@@ -118,7 +121,7 @@
           <label><input type="checkbox" id="necessary" required> L’information est nécessaire aux soins</label>
           <label>Nouveau code TOTP<input id="stepup" inputmode="numeric" pattern="[0-9]{6}" autocomplete="off" required></label>
           <p class="muted">Attendez le renouvellement du code utilisé à la connexion.</p>
-          <button>Émettre l’autorisation</button>
+          <div class="row"><button>Autoriser la recherche</button><button type="button" class="danger" id="refuse">Refuser</button></div>
           <p id="authorization"></p>
         </form>
         <div class="card">

@@ -22,9 +22,9 @@ from pydantic import BaseModel, Field
 
 from backend.app.security.access import SecurityServices
 from backend.app.security.deps import SecurityDeps, _bearer_token, client_ip
-from backend.app.security.errors import InputValidationError
+from backend.app.security.errors import InputValidationError, SearchNotAuthorizedError
 from backend.app.security.models import Actor
-from backend.app.security.rbac import Permission, Role
+from backend.app.security.rbac import Permission
 
 
 class LoginRequest(BaseModel):
@@ -36,13 +36,18 @@ class MfaVerifyRequest(BaseModel):
     code: str = Field(min_length=6, max_length=6)
 
 
-class AuthorizationRequest(BaseModel):
-    case_id: str = Field(min_length=1)
+class AuthorizationApproveRequest(BaseModel):
+    # §2–§3 : le médecin approuve la demande AUTOMATIQUE du dossier. Aucun agent_id
+    # ni aucun identifiant d'autorisation n'est saisi : ils sont liés côté serveur.
+    case_id: str = Field(min_length=1, max_length=64)
     medical_reason: str = Field(min_length=1, max_length=500)
-    agent_id: str = Field(min_length=1, max_length=80)
     identity_unknown: Literal[True]
     care_necessary: Literal[True]
     code: str = Field(pattern=r"^[0-9]{6}$")
+
+
+class AuthorizationRefuseRequest(BaseModel):
+    case_id: str = Field(min_length=1, max_length=64)
 
 
 class SummaryAccessRequest(BaseModel):
@@ -59,6 +64,7 @@ class StaffStatusRequest(BaseModel):
 class CasePolicy(Protocol):
     def check_assignment(self, doctor: Actor, case_id: str, agent_id: str) -> None: ...
     def require_summary(self, doctor: Actor, case_id: str, candidate_id: str) -> None: ...
+    def authorization_inbox(self, doctor: Actor) -> list[dict]: ...
 
 
 def build_security_router(services: SecurityServices, cases: CasePolicy, *,
@@ -89,22 +95,31 @@ def build_security_router(services: SecurityServices, cases: CasePolicy, *,
     Auditor = Annotated[Actor, Depends(deps.require_permission(Permission.READ_AUDIT))]
     Admin = Annotated[Actor, Depends(deps.require_permission(Permission.MANAGE_ACCOUNTS))]
 
+    @router.get("/emergencies/authorizations/pending")
+    def pending_authorizations(actor: DoctorAuthorize) -> dict:
+        # §3 : boîte « À autoriser » — demandes pending de l'hôpital du médecin.
+        # Sondée toutes les 3 s par le frontend ; pas d'anti-rejeu (lecture seule).
+        return {"requests": cases.authorization_inbox(actor)}
+
     @router.post("/emergencies/authorizations")
-    def create_authorization(body: AuthorizationRequest, actor: DoctorAuthorize,
-                             request: Request, _nonce: AntiReplay) -> dict:
-        cases.check_assignment(actor, body.case_id, body.agent_id)
-        agent = services.conn.execute(
-            "SELECT 1 FROM staff WHERE staff_id=? AND role=? AND hospital_id=? AND status='active'",
-            (body.agent_id, Role.EMERGENCY_AGENT.value, actor.hospital_id),
-        ).fetchone()
-        if not agent or not body.medical_reason.strip():
-            raise InputValidationError("Vérifiez l’agent désigné et le motif")
+    def approve_authorization(body: AuthorizationApproveRequest, actor: DoctorAuthorize,
+                              request: Request, _nonce: AntiReplay) -> dict:
+        # §3 : approbation de la demande du dossier → autorisation ACTIVE. L'agent,
+        # l'hôpital et la finalité sont liés côté serveur ; TOTP frais obligatoire.
+        # On vérifie d'abord qu'une demande existe (ne pas brûler le code sinon).
+        if body.case_id not in {r["case_id"] for r in cases.authorization_inbox(actor)}:
+            raise SearchNotAuthorizedError("Aucune demande à approuver pour ce dossier")
         services.auth.verify_fresh_code(actor.staff_id, body.code, ip=client_ip(request))
-        authorization_id = services.authz.create_search_authorization(
-            actor, body.case_id, body.medical_reason,
-            agent_id=body.agent_id, hospital_id=actor.hospital_id, attested=True,
-        )
-        return {"authorization_id": authorization_id}
+        services.authz.approve_authorization_request(
+            actor, body.case_id, medical_reason=body.medical_reason, attested=True)
+        return {"case_id": body.case_id, "status": "active"}
+
+    @router.post("/emergencies/authorizations/refuse")
+    def refuse_authorization(body: AuthorizationRefuseRequest, actor: DoctorAuthorize,
+                             _nonce: AntiReplay) -> dict:
+        # §3 : refus de la demande du dossier (aucune capture ne sera débloquée).
+        services.authz.refuse_authorization_request(actor, body.case_id)
+        return {"case_id": body.case_id, "status": "refused"}
 
     @router.post("/emergencies/{case_id}/summary-access")
     def summary_access(case_id: str, body: SummaryAccessRequest, actor: DoctorSummary, _nonce: AntiReplay) -> dict:

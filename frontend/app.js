@@ -10,7 +10,18 @@ const roles = { enrollment_agent:"enroll", emergency_agent:"emergency", doctor:"
 const outcomes = { candidat_non_confirme:"Identité candidate non confirmée", non_concluant:"Résultat non concluant",
   desaccord:"Désaccord entre les modalités", ambigu:"Résultat ambigu" };
 let TOKEN, PARTIAL, patient, currentCase, reviewCase, expiration, hideTimer;
+let authPoll, inboxPoll;
 let busy = false;
+
+// Heure locale au format datetime-local (YYYY-MM-DDTHH:MM), pour le défaut « maintenant ».
+function nowLocal() {
+  const d = new Date(Date.now() - new Date().getTimezoneOffset() * 60000);
+  return d.toISOString().slice(0, 16);
+}
+function arrivedAt() {
+  const v = el("em_arrived").value;
+  return v ? Math.floor(new Date(v).getTime() / 1000) : null;
+}
 
 function out(text, error = false) {
   write("out", text);
@@ -71,8 +82,11 @@ action("mfa-form", async () => {
   TOKEN = data.token;
   write("session", data.staff_id);
   show("login", false); show("logout", true); show(roles[data.role], true);
+  if (data.role === "emergency_agent") el("em_arrived").value = nowLocal();
+  if (data.role === "doctor") { pollInbox(); inboxPoll = setInterval(pollInbox, 3000); }
 });
 action("logout", async () => {
+  clearInterval(authPoll); clearInterval(inboxPoll);
   try { await call("/auth/logout"); }
   finally { TOKEN = null; location.reload(); }
 });
@@ -150,49 +164,73 @@ function lockCapture() {
   clearTimeout(expiration);
   el("search").reset(); reason();
   el("capture").disabled = true;
-  write("validity", "Vérifiez l’autorisation du médecin avant toute capture.");
 }
 function resetCase() {
-  currentCase = null;
-  lockCapture(); show("check", false);
-  el("check").reset(); write("case-info", ""); out("");
+  currentCase = null; clearInterval(authPoll);
+  lockCapture(); write("case-info", "");
+  write("auth-status", "Ouvrez ou chargez un cas : la demande d’autorisation part automatiquement au médecin.");
+  el("auth-status").className = "muted"; out("");
 }
 el("em_case").oninput = resetCase;
-el("em_auth").oninput = lockCapture;
+
+// §4 : l'agent ne saisit AUCUN code. Il sonde le statut toutes les 3 s ; la
+// capture se débloque seule quand l'autorisation est ACTIVE.
+const ALT = " Poursuivez la procédure non biométrique habituelle de l’hôpital.";
+function applyStatus(data) {
+  if (data.status === "active") {
+    el("capture").disabled = false;
+    const r = Math.max(0, data.remaining_seconds | 0);
+    const mm = String(Math.floor(r / 60)).padStart(2, "0"), ss = String(r % 60).padStart(2, "0");
+    write("auth-status", "Autorisation active · capture débloquée · temps restant " + mm + ":" + ss);
+    el("auth-status").className = "";
+    return;
+  }
+  lockCapture();
+  const refused = data.status === "revoked" || data.status === "expired";
+  write("auth-status", {
+    none: "Aucune demande pour ce cas.",
+    pending: "En attente de l’autorisation du médecin…",
+    consumed: "Autorisation déjà utilisée (usage unique).",
+    revoked: "Autorisation refusée par le médecin." + ALT,
+    expired: "Autorisation expirée (10 minutes)." + ALT,
+  }[data.status] || "En attente de l’autorisation du médecin…");
+  el("auth-status").className = refused ? "error" : "muted";
+}
+async function pollStatus() {
+  if (!currentCase) return;
+  try {
+    const data = await call(path(currentCase) + "/authorization-status", null, "GET");
+    if (currentCase) applyStatus(data);
+  } catch { /* réseau : nouvelle tentative au cycle suivant */ }
+}
 async function selectCase(create) {
   resetCase();
   const id = value("em_case");
   if (!create && !id) throw Error("Saisissez l’identifiant du cas.");
-  const result = create ? await call("/emergencies", {case_id:id || null}) : await call(path(id), null, "GET");
+  const result = create ? await call("/emergencies", {case_id:id || null, arrived_at:arrivedAt()})
+                        : await call(path(id), null, "GET");
   currentCase = el("em_case").value = result.case_id;
-  write("case-info", "À transmettre au médecin · " + currentCase + " · " + result.opened_by + "\n" + describe(result));
-  show("check", ["open", "searched"].includes(result.status));
+  const arrival = result.arrived_at ? " · arrivée " + new Date(result.arrived_at*1000).toLocaleString("fr-FR") : "";
+  write("case-info", "À transmettre au médecin · " + currentCase + " · " + result.opened_by + arrival + "\n" + describe(result));
+  if (["open", "searched"].includes(result.status)) {
+    await pollStatus();
+    authPoll = setInterval(pollStatus, 3000);
+  }
 }
 action("case-form", () => selectCase(true));
 action("load-case", () => selectCase(false));
-action("check", async () => {
-  lockCapture();
-  const id = currentCase, auth = value("em_auth");
-  const data = await call(path(id)+"/check", {authorization_id:auth});
-  if (id !== currentCase || auth !== value("em_auth")) return;
-  const end = new Date(data.expires_at*1000);
-  write("validity", "Autorisation vérifiée · expire à " + end.toLocaleTimeString("fr-FR"));
-  el("capture").disabled = false;
-  expiration = setTimeout(() => { lockCapture(); write("validity","Autorisation expirée. Demandez un nouveau code."); }, end-Date.now());
-});
 action("search", async () => {
   const data = uploads("search");
   if ((data.has("face") && data.has("fingerprint")) === checked("degraded"))
     throw Error("Avec une seule capture, sélectionnez le mode dégradé. Avec deux, désactivez-le.");
-  data.set("case_id", currentCase); data.set("authorization_id", value("em_auth"));
-  let result;
-  try { result = await call("/emergencies/search", data); }
-  catch (e) { lockCapture(); throw e; }
+  data.set("case_id", currentCase);
+  const result = await call("/emergencies/search", data);
   if (result.case_id !== currentCase) return;
-  lockCapture(); el("check").reset();
+  lockCapture();
   write("case-info", describe({...result, degraded:result.mode === "degraded"}));
-  out("Autorisation utilisée. " + (result.candidate_id ? "Le médecin peut examiner le résultat." :
+  out("Recherche effectuée. " + (result.candidate_id ? "Le médecin peut examiner le résultat." :
     "Poursuivez la procédure habituelle de l’hôpital."));
+  await pollStatus();
 });
 
 function hideSummary() {
@@ -220,15 +258,46 @@ async function review() {
 }
 action("review",review);
 action("refresh",review);
+
+// §3 : boîte « À autoriser » — demandes pending de l'hôpital, sondage 3 s.
+async function pollInbox() {
+  try {
+    const data = await call("/emergencies/authorizations/pending", null, "GET");
+    const list = el("inbox-list");
+    if (!data.requests.length) {
+      list.replaceChildren(Object.assign(document.createElement("p"),
+        {className:"muted", textContent:"Aucune demande en attente."}));
+      return;
+    }
+    list.replaceChildren(...data.requests.map(req => {
+      const arrival = req.arrived_at ? " · arrivée " + new Date(req.arrived_at*1000).toLocaleString("fr-FR") : "";
+      const b = document.createElement("button");
+      b.type = "button"; b.className = "secondary";
+      b.textContent = "Cas " + req.case_id + " · agent " + req.agent_id + arrival;
+      b.onclick = () => { el("doc_case").value = req.case_id; review(); };
+      return b;
+    }));
+  } catch { /* réseau : nouvelle tentative au cycle suivant */ }
+}
 action("authorize",async () => {
   const record = reviewCase, code = value("stepup");
   el("stepup").value = "";
   write("authorization","");
-  const data = await call("/emergencies/authorizations",{case_id:record.case_id, agent_id:record.opened_by,
+  // §2 : aucun identifiant d'autorisation ni agent saisi — tout est lié côté serveur.
+  await call("/emergencies/authorizations",{case_id:record.case_id,
     medical_reason:value("doc_reason"), identity_unknown:checked("unknown"), care_necessary:checked("necessary"), code});
   if (reviewCase !== record) return;
   el("authorize").reset(); el("doc_agent").value = record.opened_by;
-  write("authorization","À transmettre à l’agent désigné · usage unique, 10 minutes maximum\n"+data.authorization_id);
+  write("authorization","Autorisation active · transmise automatiquement à l’agent (usage unique, 10 minutes).");
+  await pollInbox();
+});
+action("refuse",async () => {
+  const record = reviewCase;
+  if (!confirm("Refuser la demande d’autorisation du cas " + record.case_id + " ?")) return;
+  await call("/emergencies/authorizations/refuse",{case_id:record.case_id});
+  if (reviewCase !== record) return;
+  write("authorization","Demande refusée. L’agent en est informé automatiquement.");
+  await pollInbox();
 });
 action("summary",async () => {
   hideSummary();
