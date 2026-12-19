@@ -103,6 +103,13 @@ def test_parcours(hospital):
         api.expect(agent.locator("#case-info")).to_contain_text("CAS-")
         case = re.search(r"CAS-[0-9a-f]+", agent.inner_text("#case-info")).group()
         assert agent.is_disabled("#em_face")
+        # Bug 1 : le sondage du statut (toutes les 3 s) ne doit pas effacer, réinitialiser
+        # ni désactiver un champ en cours de saisie. On tape dans #em_reason puis on laisse
+        # passer au moins un cycle de sondage et on vérifie que la saisie est intacte.
+        agent.fill("#em_reason", "saisie en cours pendant le sondage")
+        agent.wait_for_timeout(3500)
+        assert agent.input_value("#em_reason") == "saisie en cours pendant le sondage"
+        assert agent.is_enabled("#em_reason")
         doc = login(Role.DOCTOR, 1280)
         # Le motif de l'agent apparaît dans « À autoriser » (sondage 3 s).
         api.expect(doc.locator("#inbox-list")).to_contain_text(case, timeout=10000)

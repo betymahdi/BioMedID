@@ -114,9 +114,9 @@
       <div class="grid">
         <form class="card" id="authorize">
           <h3>1 · Autoriser</h3>
-          <label>Agent qui a ouvert le dossier<input id="doc_agent" readonly></label>
-          <label>Motif de l’agent<input id="doc_opening" readonly></label>
-          <label>Précisions (facultatif)<input id="doc_reason" maxlength="500" placeholder="N’efface pas le motif de l’agent"></label>
+          <div class="readout"><span class="readout-label">Agent qui a ouvert le dossier</span><p id="doc_agent" class="readout-value"></p></div>
+          <div class="readout"><span class="readout-label">Motif de l’agent</span><p id="doc_opening" class="readout-value"></p></div>
+          <label>Vos précisions de médecin (facultatif)<input id="doc_reason" maxlength="500" placeholder="N’efface pas le motif de l’agent"></label>
           <label><input type="checkbox" id="unknown" required> L’identité est inconnue</label>
           <label><input type="checkbox" id="necessary" required> L’information est utile aux soins</label>
           <label>Nouveau code à six chiffres<input id="stepup" inputmode="numeric" pattern="[0-9]{6}" autocomplete="off" required></label>

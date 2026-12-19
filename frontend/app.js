@@ -278,7 +278,9 @@ function hideSummary() {
 function resetReview() {
   reviewCase = null; hideSummary(); show("decisions",false);
   for (const id of ["authorize","summary","followup"]) el(id).reset();
-  for (const id of ["review-info","decision","authorization"]) write(id,"");
+  // doc_agent et doc_opening sont des affichages en lecture seule (pas des champs) :
+  // reset() ne les vide pas, on le fait explicitement.
+  for (const id of ["review-info","decision","authorization","doc_agent","doc_opening"]) write(id,"");
   out("");
 }
 el("doc_case").oninput = resetReview;
@@ -291,8 +293,8 @@ async function review() {
   const motif = data.opening_reason ? "\nMotif de l’agent · " + data.opening_reason : "";
   write("review-info",id+" · "+describe(data)+motif);
   show("decisions", ["open","searched"].includes(data.status));
-  el("doc_agent").value = data.opened_by;
-  el("doc_opening").value = data.opening_reason || "";
+  write("doc_agent", data.opened_by);
+  write("doc_opening", data.opening_reason || "");
   write("decision",describe(data));
   show("summary", Boolean(data.candidate_id));
   show("followup", data.status === "searched");
@@ -330,8 +332,9 @@ action("authorize",async () => {
   await call("/emergencies/authorizations",{case_id:record.case_id,
     doctor_notes:value("doc_reason"), identity_unknown:checked("unknown"), care_necessary:checked("necessary"), code});
   if (reviewCase !== record) return;
-  el("authorize").reset(); el("doc_agent").value = record.opened_by;
-  el("doc_opening").value = record.opening_reason || "";
+  // reset() vide les champs du formulaire ; on réaffiche le contexte en lecture seule.
+  el("authorize").reset();
+  write("doc_agent", record.opened_by); write("doc_opening", record.opening_reason || "");
   write("authorization","Autorisation active · transmise automatiquement à l’agent (usage unique, 10 minutes).");
   await pollInbox();
 });

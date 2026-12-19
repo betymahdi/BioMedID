@@ -44,6 +44,11 @@ label { display: block; margin-bottom: 14px; font-size: .92rem; font-weight: 600
 input:not([type=checkbox]), select { display: block; width: 100%; margin-top: 6px; font-weight: 400; }
 input, select, button { padding: 11px 13px; border-radius: 10px; font: inherit; border: 1px solid var(--line); background: var(--field); color: var(--ink); min-height: 44px; }
 input:read-only { background: var(--bg); color: var(--muted); }
+/* Affichage en lecture seule : clairement NON éditable (bloc de texte, pas un champ). */
+.readout { margin-bottom: 14px; }
+.readout-label { display: block; font-size: .92rem; font-weight: 600; margin-bottom: 6px; }
+.readout-value { margin: 0; padding: 11px 13px; background: var(--field); border-radius: 10px; border-left: 4px solid var(--accent); color: var(--ink); font-weight: 400; white-space: pre-wrap; word-break: break-word; cursor: default; }
+.readout-value:empty::before { content: "—"; color: var(--muted); }
 input[type=checkbox] { width: 19px; height: 19px; min-height: 0; vertical-align: middle; accent-color: var(--accent); margin: 0 8px 3px 0; }
 input:focus-visible, select:focus-visible, button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 
