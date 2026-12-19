@@ -5,6 +5,26 @@ Règle : chaque modification est listée ici avec **raison**, **fichier** et **t
 Les modules E2 (`backend/app/security`) et E3 (`fusion`, `biometrics`) ne sont pas
 modifiés en silence ; les tests existants restent verts (ou sont adaptés et justifiés).
 
+## UX d'autorisation (`feat/ux-autorisation`, depuis `feat/usecase-final`)
+
+**Objectif : supprimer le copier-coller du code d'autorisation entre agent et
+médecin, et ajouter l'heure d'arrivée. Aucune règle de sécurité existante baissée.**
+Un commit par étape ; clés, `.env` et bases locales non touchés.
+
+| Étape | Apport | Fichiers | Tests |
+|---|---|---|---|
+| 1 · Heure d'arrivée | `arrived_at` ajouté au dossier à l'ouverture (défaut = maintenant, modifiable, **jamais future** — tolérance d'horloge 60 s). **Migration sans perte** (ADD COLUMN nullable idempotent, côté app). Exposée dans le formulaire (`<input type="datetime-local">`). | `db/models.py`, `db/base.py`, `emergency/service.py` (`open_case`), `api/main.py` (`OpenRequest`), `frontend/{index.html,app.js}` | `test_ux_autorisation.py` : défaut, modifiable, future refusée |
+| 2 · Demande automatique | À l'ouverture, le serveur crée une **demande `pending`** liée au **dossier + agent + hôpital** (`create_authorization_request`, placeholders `doctor_id`/`medical_reason`, inutilisable tant que non approuvée). **L'identifiant d'autorisation n'est plus jamais renvoyé ni saisi.** Audit `authorization_requested`. | `security/authorizations.py`, `security/audit.py` (nouvelle action), `emergency/service.py` | `test_ux_autorisation.py` : demande pending créée, identifiant jamais exposé ; `test_api_smoke.py` (`authorization_id` absent) |
+| 3 · Boîte du médecin | Écran « À autoriser » listant les demandes `pending` de **SON hôpital** (dossier, heure d'arrivée, agent), **sondage 3 s** (pas de WebSocket). Approbation = motif + 2 attestations + **TOTP frais** → `active` (`approve_authorization_request`, transition atomique, 10 min) ; **refus** → `revoked` (`refuse_authorization_request`). Un médecin d'un autre hôpital ne voit ni n'approuve rien. | `security/authorizations.py`, `security/router.py` (GET `pending`, POST approuve/refuse), `emergency/service.py` (`authorization_inbox`), `frontend/{index.html,app.js}` | `test_ux_autorisation.py`, `test_integration_app.py` (adapté), `test_api_smoke.py` |
+| 4 · Écran de l'agent | L'agent **sonde le statut toutes les 3 s** (`authorization-status`) ; à `active`, capture et recherche se **débloquent sans aucun code** (autorisation **résolue côté serveur**, `active_authorization_for`). Affiche statut + **temps restant** ; si refusée/expirée → message clair + **alternative non biométrique**. | `security/authorizations.py` (`case_authorization_status`, `active_authorization_for`), `emergency/service.py` (`run_search_for_agent`), `api/main.py` (statut + recherche sans `authorization_id`), `frontend/{index.html,app.js}` | `test_ux_autorisation.py`, `test_api_smoke.py` (parcours sans code, usage unique) |
+| 5 · Sécurité conservée | Séparation agent/médecin, **hôpital vérifié**, liaison **dossier+agent+hôpital+finalité**, **expiration 10 min**, **usage unique** + consommation atomique, **anti-rejeu** de la demande (transition `WHERE status='pending'`), **journal d'audit** de chaque transition (`requested`/`activated`/`refused`/`expired`/`consumed`) **sans donnée biométrique**. | *(idem ci-dessus)* | `test_ux_autorisation.py` (une classe de test par règle) |
+
+**Résultats** : `pytest` **375 passés, 3 ignorés** (environnement : visages externes
+×2, Playwright ×1) ; **+18** nouveaux tests (`test_ux_autorisation.py`) ; tests
+adaptés au nouveau flux : `test_api_smoke.py` (2), `test_integration_app.py` (3,
+boîte « À autoriser » minimale). `ruff`/`bandit` **propres** sur le code modifié ;
+`frontend/app.js` valide (`node --check`). Aucun chiffre d'évaluation ni CSV touché.
+
 ## Intégration finale (`feat/usecase-final`)
 
 **Base = travail du coéquipier `aabdelbariee`** (fork `aabdelbariee/BioMedID`,

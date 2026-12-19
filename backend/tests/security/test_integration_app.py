@@ -35,6 +35,36 @@ class SearchBody(BaseModel):
     authorization_id: str
 
 
+class _InboxStub:
+    """Politique de dossiers minimale pour les tests E2 : la boîte « À autoriser »
+    reflète les demandes pending de la couche E2 ; les autres contrôles de
+    dossier (E4) ne sont pas exercés ici."""
+
+    def __init__(self, services: SecurityServices):
+        self._services = services
+
+    def check_assignment(self, doctor: Actor, case_id: str, agent_id: str) -> None:
+        pass
+
+    def require_summary(self, doctor: Actor, case_id: str, candidate_id: str) -> None:
+        pass
+
+    def authorization_inbox(self, doctor: Actor) -> list[dict]:
+        return self._services.authz.list_pending_requests(doctor)
+
+
+def _open_pending(ctx, case_id: str, *, agent_id: str = "STF_emergency_agent") -> None:
+    """Crée la demande PENDING qu'un agent génère à l'ouverture d'un dossier."""
+    agent = Actor(staff_id=agent_id, role=Role.EMERGENCY_AGENT, mfa_satisfied=True)
+    ctx["services"].authz.create_authorization_request(agent, case_id, hospital_id="HOP_DEMO")
+
+
+def _resolve_auth(ctx, case_id: str, *, agent_id: str = "STF_emergency_agent") -> str:
+    """Résout, côté serveur, l'identifiant jamais exposé au client."""
+    agent = Actor(staff_id=agent_id, role=Role.EMERGENCY_AGENT, mfa_satisfied=True)
+    return ctx["services"].authz.active_authorization_for(case_id, agent)
+
+
 @pytest.fixture()
 def app_ctx():
     settings = SecuritySettings.for_testing()
@@ -72,9 +102,9 @@ def app_ctx():
 
     app = FastAPI()
     install_exception_handlers(app)
-    # Base E4 absente de ce test unitaire E2, politique réelle testée dans app/.
-    from unittest.mock import Mock
-    app.include_router(build_security_router(services, Mock()))
+    # Base E4 absente de ce test unitaire E2 : une politique minimale expose la
+    # boîte « À autoriser » (demandes pending) à partir de la couche E2.
+    app.include_router(build_security_router(services, _InboxStub(services)))
 
     # Route de recherche propre au TEST (chez E4 en vrai) : branche la brique E2.
     @app.post("/emergencies/search")
@@ -121,7 +151,8 @@ def _login(ctx, role: Role) -> str:
 # Parcours complet (CRITÈRE E2)
 # ---------------------------------------------------------------------------
 def _decision(ctx, case_id):
-    return {"case_id": case_id, "medical_reason": "urgence vitale", "agent_id": "STF_emergency_agent",
+    # §2 : plus aucun agent_id ni identifiant d'autorisation saisi par le médecin.
+    return {"case_id": case_id, "medical_reason": "urgence vitale",
             "identity_unknown": True, "care_necessary": True,
             "code": pyotp.TOTP(ctx["secrets"][Role.DOCTOR]).at(time.time(), counter_offset=1)}
 
@@ -130,12 +161,15 @@ def test_parcours_complet(app_ctx):
     client = app_ctx["client"]
     doctor = _login(app_ctx, Role.DOCTOR)
     agent = _login(app_ctx, Role.EMERGENCY_AGENT)
+    _open_pending(app_ctx, "CASE_1")
 
-    # Décision 1 : le médecin autorise.
+    # Décision 1 : le médecin approuve la demande du dossier (identifiant jamais exposé).
     r = client.post("/emergencies/authorizations", headers=_headers(doctor),
                     json=_decision(app_ctx, "CASE_1"))
     assert r.status_code == 200, r.text
-    auth_id = r.json()["authorization_id"]
+    assert r.json()["status"] == "active"
+    assert "authorization_id" not in r.json()
+    auth_id = _resolve_auth(app_ctx, "CASE_1")  # résolu côté serveur
 
     # L'agent cherche (moteur mocké).
     r = client.post("/emergencies/search", headers=_headers(agent),
@@ -160,7 +194,8 @@ def test_parcours_complet(app_ctx):
     auditor = _login(app_ctx, Role.AUDITOR)
     r = client.get("/audit/events", headers=_headers(auditor))
     actions = [e["action"] for e in r.json()["events"]]
-    assert "authorization_created" in actions
+    assert "authorization_requested" in actions
+    assert "authorization_activated" in actions
     assert "summary_access_granted" in actions
 
 
@@ -263,6 +298,7 @@ def test_jeton_partiel_refuse_sur_route_protegee(app_ctx):
 def test_nonce_rejoue_sur_autorisation(app_ctx):
     client = app_ctx["client"]
     doctor = _login(app_ctx, Role.DOCTOR)
+    _open_pending(app_ctx, "CASE_1")
     headers = _headers(doctor, nonce="fixe-123")
     r1 = client.post("/emergencies/authorizations", headers=headers,
                      json=_decision(app_ctx, "CASE_1"))
@@ -319,9 +355,11 @@ def test_handoff_reel_vers_e3(app_ctx):
     client2 = TestClient(app2)
     doctor = _login(app_ctx, Role.DOCTOR)
     agent = _login(app_ctx, Role.EMERGENCY_AGENT)
-    auth_id = app_ctx["client"].post(
-        "/emergencies/authorizations", headers=_headers(doctor),
-        json=_decision(app_ctx, "CASE_9")).json()["authorization_id"]
+    _open_pending(app_ctx, "CASE_9")
+    approved = app_ctx["client"].post(
+        "/emergencies/authorizations", headers=_headers(doctor), json=_decision(app_ctx, "CASE_9"))
+    assert approved.status_code == 200, approved.text
+    auth_id = _resolve_auth(app_ctx, "CASE_9")
 
     r = client2.post("/emergencies/search", headers=_headers(agent),
                      json={"case_id": "CASE_9", "gallery_id": "GAL_9", "authorization_id": auth_id})

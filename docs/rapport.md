@@ -117,17 +117,32 @@ médecin se désigne lui-même comme agent de capture.
 
 ### 5.2 Phase B — Urgence
 
-1. **Ouverture du dossier** d'urgence par l'agent des urgences (les captures
-   restent désactivées tant que l'autorisation n'existe pas).
-2. **Décision 1 — Autorisation médecin** : motif, **deux attestations** (nécessité
-   vitale **et** patient inconscient sans document), et un **code TOTP frais**
-   (re-saisi, distinct de celui de la connexion). L'autorisation est **liée** au
-   dossier, à l'**agent désigné qui a ouvert le cas**, à l'**hôpital** et à la
-   **finalité** (`agent_id`/`hospital_id` **obligatoires**, jamais NULL) ; elle
-   **expire à 10 min** et est **à usage unique**.
-3. **Capture** par l'agent (mode **dégradé** si une modalité manque : **seuil plus
-   strict** et **raison obligatoire** ; une capture exige un motif, deux activent
-   la fusion).
+1. **Ouverture du dossier** d'urgence par l'agent des urgences, avec l'**heure
+   d'arrivée** du patient (défaut = maintenant, modifiable, **jamais dans le
+   futur**). À l'ouverture, le serveur crée **automatiquement** une **demande
+   d'autorisation** en statut `pending`, **liée** au dossier, à l'**agent
+   demandeur** et à l'**hôpital**. L'**identifiant d'autorisation n'est jamais
+   affiché ni saisi** par un utilisateur (fin du copier-coller d'un code
+   `AUTH_…` entre agent et médecin). Les captures restent désactivées.
+2. **Décision 1 — Autorisation médecin** : le médecin voit, dans sa boîte
+   « À autoriser », les demandes `pending` de **son hôpital** (dossier, heure
+   d'arrivée, agent), **rafraîchies automatiquement toutes les 3 s** (sondage
+   périodique, pas de WebSocket). Il choisit une demande, renseigne le motif,
+   **deux attestations** (nécessité vitale **et** patient inconscient sans
+   document) et un **code TOTP frais** (distinct de celui de la connexion), puis
+   **autorise ou refuse**. L'autorisation activée reste **liée** au dossier, à
+   l'**agent qui a ouvert le cas**, à l'**hôpital** et à la **finalité**
+   (`agent_id`/`hospital_id` **obligatoires**, jamais NULL) ; elle **expire à
+   10 min** et est **à usage unique**. Un médecin d'un autre hôpital ne voit ni
+   n'approuve rien.
+3. **Déblocage automatique** : l'écran de l'agent **interroge le statut du
+   dossier toutes les 3 s**. Dès que l'autorisation passe **`active`**, la
+   capture et la recherche se **débloquent seules, sans aucune saisie de code**,
+   et l'écran affiche le **temps restant**. Si la demande est **refusée** ou
+   **expirée**, l'agent le voit clairement et l'**alternative non biométrique**
+   est proposée. **Capture** par l'agent (mode **dégradé** si une modalité
+   manque : **seuil plus strict** et **raison obligatoire** ; une capture exige
+   un motif, deux activent la fusion).
 4. **Recherche 1:N** → **fusion** → **issue**.
 5. **Décision 2 — Résumé minimal** : le médecin, et lui seul, décide d'accéder
    aux **alertes vitales** du candidat. Le serveur ne fait **pas** confiance au
@@ -150,10 +165,13 @@ chaîne d'audit. La durée de 24 h est une **hypothèse locale** à faire valide
 ### 5.3 Exemple fil rouge
 
 > Mme A. (enrôlée il y a 6 mois, allergique à la pénicilline) arrive
-> inconsciente. Le D<sup>r</sup> B. ouvre le dossier `CASE_042`, atteste la
-> nécessité vitale et valide par MFA : une autorisation liée à l'agent C. est
-> créée (valable 10 min). L'agent C. capture l'empreinte (visage impossible,
-> trauma facial) → **mode dégradé**. La recherche 1:N renvoie **« candidat non
+> inconsciente. L'agent C. ouvre le dossier `CASE_042` (heure d'arrivée
+> enregistrée) : une **demande** part aussitôt vers la boîte « À autoriser » du
+> médecin. Le D<sup>r</sup> B. la voit apparaître (rafraîchissement 3 s),
+> atteste la nécessité vitale et valide par **TOTP frais** : l'autorisation,
+> liée à l'agent C., devient active (10 min). L'écran de C. **se débloque seul,
+> sans code à recopier** ; il capture l'empreinte (visage impossible, trauma
+> facial) → **mode dégradé**. La recherche 1:N renvoie **« candidat non
 > confirmé »** : `PSEUDO_137`, score au-dessus du seuil dégradé. Le D<sup>r</sup> B.
 > prend la **décision 2** : le serveur vérifie que `PSEUDO_137` provient bien de
 > `CASE_042` et a consenti, puis renvoie « allergie pénicilline ». Le médecin
@@ -312,6 +330,14 @@ AES-256-GCM + HKDF ; gestion d'erreurs sans fuite.
   **obligatoires** (plus de « NULL = non restreint ») ; toute autorisation au
   liage incomplet est **refusée à l'usage** (auditée) et une **migration
   idempotente** révoque (audit) les autorisations héritées sans agent/hôpital.
+- **Flux demande → approbation sans code exposé** (`feat/ux-autorisation`) : la
+  demande `pending` est créée côté serveur à l'ouverture du dossier et liée à
+  l'agent/hôpital ; l'**identifiant d'autorisation n'est jamais affiché ni saisi**
+  (résolu côté serveur pour la recherche). L'approbation **atomique**
+  (`WHERE status='pending'`) exige un **TOTP frais** et deux attestations ; une
+  demande **déjà traitée n'est pas rejouable** (anti-rejeu). **Chaque transition**
+  (demande, approbation, refus, expiration, consommation) est **auditée**, sans
+  aucune donnée biométrique.
 - Décision moteur 1:N **validée explicitement** (`candidate`/`inconclusive`
   seulement) avant d'enregistrer la provenance.
 - **Consommation atomique** à la **première recherche réellement exécutée** ; une
