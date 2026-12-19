@@ -34,7 +34,8 @@ def init_app_db(engine: Engine) -> None:
         "patients": {"enrolled_by": "TEXT"},
         "medical_summaries": {"blood_group": "TEXT"},
         "emergency_cases": {"informed_at": "REAL", "opposed_at": "REAL",
-                            "degraded_reason": "TEXT", "arrived_at": "REAL"},
+                            "degraded_reason": "TEXT", "arrived_at": "REAL",
+                            "opening_reason": "TEXT"},
     }
     with engine.begin() as conn:
         for table, additions in columns.items():

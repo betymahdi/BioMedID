@@ -168,10 +168,9 @@ function lockCapture() {
 function resetCase() {
   currentCase = null; clearInterval(authPoll);
   lockCapture(); write("case-info", "");
-  write("auth-status", "Ouvrez ou chargez un cas : la demande d’autorisation part automatiquement au médecin.");
+  write("auth-status", "Ouvrez un dossier. La demande part au médecin.");
   el("auth-status").className = "muted"; out("");
 }
-el("em_case").oninput = resetCase;
 
 // §4 : l'agent ne saisit AUCUN code. Il sonde le statut toutes les 3 s ; la
 // capture se débloque seule quand l'autorisation est ACTIVE.
@@ -203,22 +202,18 @@ async function pollStatus() {
     if (currentCase) applyStatus(data);
   } catch { /* réseau : nouvelle tentative au cycle suivant */ }
 }
-async function selectCase(create) {
+async function openCase() {
   resetCase();
-  const id = value("em_case");
-  if (!create && !id) throw Error("Saisissez l’identifiant du cas.");
-  const result = create ? await call("/emergencies", {case_id:id || null, arrived_at:arrivedAt()})
-                        : await call(path(id), null, "GET");
-  currentCase = el("em_case").value = result.case_id;
+  // §A.1 : l'identifiant est généré par le serveur ; l'agent ne le saisit jamais.
+  const result = await call("/emergencies", {opening_reason:value("em_reason"), arrived_at:arrivedAt()});
+  currentCase = result.case_id;
+  el("case-form").reset(); el("em_arrived").value = nowLocal();
   const arrival = result.arrived_at ? " · arrivée " + new Date(result.arrived_at*1000).toLocaleString("fr-FR") : "";
-  write("case-info", "À transmettre au médecin · " + currentCase + " · " + result.opened_by + arrival + "\n" + describe(result));
-  if (["open", "searched"].includes(result.status)) {
-    await pollStatus();
-    authPoll = setInterval(pollStatus, 3000);
-  }
+  write("case-info", "Dossier " + currentCase + " · agent " + result.opened_by + arrival);
+  await pollStatus();
+  authPoll = setInterval(pollStatus, 3000);
 }
-action("case-form", () => selectCase(true));
-action("load-case", () => selectCase(false));
+action("case-form", openCase);
 action("search", async () => {
   const data = uploads("search");
   if ((data.has("face") && data.has("fingerprint")) === checked("degraded"))
@@ -249,9 +244,11 @@ async function review() {
   const data = await call(path(id),null,"GET");
   if (value("doc_case") !== id) return;
   reviewCase = data;
-  write("review-info",id+" · "+describe(data));
+  const motif = data.opening_reason ? "\nMotif de l’agent · " + data.opening_reason : "";
+  write("review-info",id+" · "+describe(data)+motif);
   show("decisions", ["open","searched"].includes(data.status));
   el("doc_agent").value = data.opened_by;
+  el("doc_opening").value = data.opening_reason || "";
   write("decision",describe(data));
   show("summary", Boolean(data.candidate_id));
   show("followup", data.status === "searched");
@@ -271,9 +268,10 @@ async function pollInbox() {
     }
     list.replaceChildren(...data.requests.map(req => {
       const arrival = req.arrived_at ? " · arrivée " + new Date(req.arrived_at*1000).toLocaleString("fr-FR") : "";
+      const motif = req.opening_reason ? " · motif : " + req.opening_reason : "";
       const b = document.createElement("button");
       b.type = "button"; b.className = "secondary";
-      b.textContent = "Cas " + req.case_id + " · agent " + req.agent_id + arrival;
+      b.textContent = "Dossier " + req.case_id + " · agent " + req.agent_id + arrival + motif;
       b.onclick = () => { el("doc_case").value = req.case_id; review(); };
       return b;
     }));
@@ -284,10 +282,12 @@ action("authorize",async () => {
   el("stepup").value = "";
   write("authorization","");
   // §2 : aucun identifiant d'autorisation ni agent saisi — tout est lié côté serveur.
+  // §A.3 : les précisions du médecin sont facultatives et n'écrasent pas le motif de l'agent.
   await call("/emergencies/authorizations",{case_id:record.case_id,
-    medical_reason:value("doc_reason"), identity_unknown:checked("unknown"), care_necessary:checked("necessary"), code});
+    doctor_notes:value("doc_reason"), identity_unknown:checked("unknown"), care_necessary:checked("necessary"), code});
   if (reviewCase !== record) return;
   el("authorize").reset(); el("doc_agent").value = record.opened_by;
+  el("doc_opening").value = record.opening_reason || "";
   write("authorization","Autorisation active · transmise automatiquement à l’agent (usage unique, 10 minutes).");
   await pollInbox();
 });

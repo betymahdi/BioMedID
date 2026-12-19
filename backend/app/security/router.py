@@ -39,8 +39,10 @@ class MfaVerifyRequest(BaseModel):
 class AuthorizationApproveRequest(BaseModel):
     # §2–§3 : le médecin approuve la demande AUTOMATIQUE du dossier. Aucun agent_id
     # ni aucun identifiant d'autorisation n'est saisi : ils sont liés côté serveur.
+    # `doctor_notes` = précisions FACULTATIVES ; elles n'écrasent pas le motif de
+    # l'agent (conservé sur le dossier).
     case_id: str = Field(min_length=1, max_length=64)
-    medical_reason: str = Field(min_length=1, max_length=500)
+    doctor_notes: str = Field(default="", max_length=500)
     identity_unknown: Literal[True]
     care_necessary: Literal[True]
     code: str = Field(pattern=r"^[0-9]{6}$")
@@ -65,6 +67,7 @@ class CasePolicy(Protocol):
     def check_assignment(self, doctor: Actor, case_id: str, agent_id: str) -> None: ...
     def require_summary(self, doctor: Actor, case_id: str, candidate_id: str) -> None: ...
     def authorization_inbox(self, doctor: Actor) -> list[dict]: ...
+    def approve_authorization(self, doctor: Actor, case_id: str, *, doctor_notes: str = "") -> str: ...
 
 
 def build_security_router(services: SecurityServices, cases: CasePolicy, *,
@@ -110,8 +113,7 @@ def build_security_router(services: SecurityServices, cases: CasePolicy, *,
         if body.case_id not in {r["case_id"] for r in cases.authorization_inbox(actor)}:
             raise SearchNotAuthorizedError("Aucune demande à approuver pour ce dossier")
         services.auth.verify_fresh_code(actor.staff_id, body.code, ip=client_ip(request))
-        services.authz.approve_authorization_request(
-            actor, body.case_id, medical_reason=body.medical_reason, attested=True)
+        cases.approve_authorization(actor, body.case_id, doctor_notes=body.doctor_notes)
         return {"case_id": body.case_id, "status": "active"}
 
     @router.post("/emergencies/authorizations/refuse")

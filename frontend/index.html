@@ -73,14 +73,14 @@
     <h2>Cas d’urgence</h2>
     <div class="grid">
       <div class="card">
-        <h3>1 · Ouvrir ou reprendre un cas</h3>
+        <h3>1 · Ouvrir le dossier</h3>
         <form id="case-form">
-          <label>Identifiant du cas<input id="em_case" maxlength="64" pattern="[A-Za-z0-9_\-]+" placeholder="Généré si vide"></label>
-          <label>Heure d’arrivée du patient<input id="em_arrived" type="datetime-local"></label>
-          <div class="row"><button>Ouvrir un cas</button><button type="button" class="secondary" id="load-case">Charger le cas</button></div>
+          <label>Motif d’ouverture<input id="em_reason" maxlength="200" required placeholder="Ex. : patient inconscient, sans papiers"></label>
+          <label>Heure d’arrivée<input id="em_arrived" type="datetime-local"></label>
+          <button>Ouvrir le dossier</button>
         </form>
         <p id="case-info"></p>
-        <p id="auth-status" class="muted">Ouvrez ou chargez un cas : la demande d’autorisation part automatiquement au médecin.</p>
+        <p id="auth-status" class="muted">Ouvrez un dossier. La demande part au médecin.</p>
       </div>
       <form id="search" class="card">
         <h3>2 · Recherche biométrique</h3>
@@ -115,8 +115,9 @@
       <div class="grid">
         <form class="card" id="authorize">
           <h3>1 · Autoriser la recherche</h3>
-          <label>Agent ayant ouvert le cas<input id="doc_agent" readonly></label>
-          <label>Motif médical fictif<input id="doc_reason" required maxlength="500"></label>
+          <label>Agent ayant ouvert le dossier<input id="doc_agent" readonly></label>
+          <label>Motif de l’agent<input id="doc_opening" readonly></label>
+          <label>Précisions du médecin (facultatif)<input id="doc_reason" maxlength="500" placeholder="Ajout éventuel, sans effacer le motif de l’agent"></label>
           <label><input type="checkbox" id="unknown" required> L’identité est inconnue</label>
           <label><input type="checkbox" id="necessary" required> L’information est nécessaire aux soins</label>
           <label>Nouveau code TOTP<input id="stepup" inputmode="numeric" pattern="[0-9]{6}" autocomplete="off" required></label>

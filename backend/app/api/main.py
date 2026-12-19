@@ -74,7 +74,9 @@ class ConsentRequest(BaseModel):
 
 
 class OpenRequest(BaseModel):
-    case_id: str | None = None
+    # §A.1 : l'identifiant du dossier est **généré par le serveur**, jamais fourni
+    # par le client. §A.2 : motif d'ouverture (texte court) obligatoire.
+    opening_reason: str = Field(min_length=1, max_length=200)
     # §1 : heure d'arrivée aux urgences (epoch secondes). Défaut serveur =
     # maintenant ; jamais dans le futur (validé dans le service).
     arrived_at: float | None = Field(default=None, ge=0)
@@ -204,11 +206,13 @@ def create_app(ctx: AppContext) -> FastAPI:
     # --- Recherche 1:N d'urgence (agent des urgences) ---
     @app.post("/emergencies")
     def open_case(body: OpenRequest, actor: SearchAgent, _n: AntiReplay) -> dict:
-        case_id = body.case_id or "CAS-" + uuid.uuid4().hex[:16]
-        ctx.emergency.open_case(actor, case_id, arrived_at=body.arrived_at)
+        # L'identifiant est généré côté serveur (l'agent ne le saisit jamais).
+        case_id = "CAS-" + uuid.uuid4().hex[:16]
+        ctx.emergency.open_case(actor, case_id, opening_reason=body.opening_reason,
+                                arrived_at=body.arrived_at)
         case = ctx.emergency.get_case(actor, case_id)
         return {"case_id": case_id, "opened_by": actor.staff_id, "status": "open",
-                "arrived_at": case.arrived_at}
+                "arrived_at": case.arrived_at, "opening_reason": case.opening_reason}
 
     @app.get("/emergencies/{case_id}/authorization-status")
     def authorization_status(case_id: str, actor: SearchAgent) -> dict:
@@ -252,7 +256,7 @@ def create_app(ctx: AppContext) -> FastAPI:
                 "opened_by": case.opened_by, "informed": case.informed_at is not None,
                 "candidate_id": case.candidate_id, "temporary_identity_id": case.temporary_identity_id,
                 "identity_status": "unconfirmed", "degraded": bool(case.degraded_reason),
-                "arrived_at": case.arrived_at}
+                "arrived_at": case.arrived_at, "opening_reason": case.opening_reason}
 
     @app.post("/emergencies/{case_id}/followup")
     def followup(case_id: str, body: FollowupRequest, actor: Doctor, _n: AntiReplay) -> dict:

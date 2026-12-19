@@ -115,7 +115,7 @@ def test_identifiant_jamais_expose(ctx):
     now = time.time()
     ctx.emergency.open_case(AGENT, "C1", now=now)
     inbox = ctx.emergency.authorization_inbox(DOCTOR)
-    assert inbox and set(inbox[0]) == {"case_id", "agent_id", "requested_at", "arrived_at"}
+    assert inbox and set(inbox[0]) == {"case_id", "agent_id", "requested_at", "arrived_at", "opening_reason"}
     assert "authorization_id" not in ctx.authz.case_authorization_status(AGENT, "C1", now=now)
 
 

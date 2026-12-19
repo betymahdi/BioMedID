@@ -109,11 +109,16 @@ class EmergencyService:
     # ------------------------------------------------------------------
     # Ouverture de dossier d'urgence
     # ------------------------------------------------------------------
-    def open_case(self, actor: Actor, case_id: str, *,
+    def open_case(self, actor: Actor, case_id: str, *, opening_reason: str = "",
                   arrived_at: float | None = None, now: float | None = None) -> None:
         require_permission(actor.role, Permission.SEARCH_1N)
         if actor.hospital_id != self._biohash.hospital_id or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", case_id):
             raise InputValidationError("Identifiant ou établissement invalide")
+        # §A.2 : motif d'ouverture — texte court. L'obligation de saisie est imposée
+        # côté API (l'agent doit le renseigner) ; borne haute vérifiée ici.
+        opening_reason = (opening_reason or "").strip()
+        if len(opening_reason) > 200:
+            raise InputValidationError("Motif d'ouverture trop long (200 caractères maximum)")
         now = time.time() if now is None else now
         # Heure d'arrivée : défaut = maintenant, jamais dans le futur (tolérance
         # d'horloge d'une minute pour un client légèrement en avance).
@@ -122,7 +127,8 @@ class EmergencyService:
             raise InputValidationError("L'heure d'arrivée ne peut pas être dans le futur")
         with self._sf() as session:
             session.add(EmergencyCaseRow(case_id=case_id, hospital_id=actor.hospital_id,
-                                         opened_by=actor.staff_id, status="open", arrived_at=arrived_at))
+                                         opened_by=actor.staff_id, status="open",
+                                         arrived_at=arrived_at, opening_reason=opening_reason))
             try:
                 session.commit()
             except IntegrityError as exc:
@@ -182,8 +188,24 @@ class EmergencyService:
                 inbox.append({
                     "case_id": req["case_id"], "agent_id": req["agent_id"],
                     "requested_at": req["requested_at"], "arrived_at": case.arrived_at,
+                    "opening_reason": case.opening_reason or "",
                 })
         return inbox
+
+    def approve_authorization(self, doctor: Actor, case_id: str, *,
+                              doctor_notes: str = "", now: float | None = None) -> str:
+        """§A.3 : le médecin confirme la demande. Ses **précisions** (facultatives)
+        sont conservées à part et n'écrasent **jamais** le motif de l'agent : la
+        justification de l'autorisation prend les précisions si elles existent,
+        sinon le motif d'ouverture de l'agent."""
+        require_permission(doctor.role, Permission.AUTHORIZE_SEARCH)
+        with self._sf() as session:
+            case = self._case(session, doctor, case_id, writable=False)
+            opening_reason = (case.opening_reason or "").strip()
+        notes = (doctor_notes or "").strip()
+        medical_reason = notes or opening_reason or "Confirmé sans précision"
+        return self._sec.authz.approve_authorization_request(
+            doctor, case_id, medical_reason=medical_reason, attested=True, now=now)
 
     def authorization_status(self, agent: Actor, case_id: str, *, now: float | None = None) -> dict:
         """§4 : statut de l'autorisation du dossier pour l'agent (sondage 3 s)."""

@@ -52,6 +52,10 @@ class _InboxStub:
     def authorization_inbox(self, doctor: Actor) -> list[dict]:
         return self._services.authz.list_pending_requests(doctor)
 
+    def approve_authorization(self, doctor: Actor, case_id: str, *, doctor_notes: str = "") -> str:
+        return self._services.authz.approve_authorization_request(
+            doctor, case_id, medical_reason=doctor_notes or "urgence vitale", attested=True)
+
 
 def _open_pending(ctx, case_id: str, *, agent_id: str = "STF_emergency_agent") -> None:
     """Crée la demande PENDING qu'un agent génère à l'ouverture d'un dossier."""
@@ -151,8 +155,9 @@ def _login(ctx, role: Role) -> str:
 # Parcours complet (CRITÈRE E2)
 # ---------------------------------------------------------------------------
 def _decision(ctx, case_id):
-    # §2 : plus aucun agent_id ni identifiant d'autorisation saisi par le médecin.
-    return {"case_id": case_id, "medical_reason": "urgence vitale",
+    # §2 : plus aucun agent_id ni identifiant d'autorisation saisi ; précisions
+    # médecin facultatives (doctor_notes).
+    return {"case_id": case_id, "doctor_notes": "urgence vitale",
             "identity_unknown": True, "care_necessary": True,
             "code": pyotp.TOTP(ctx["secrets"][Role.DOCTOR]).at(time.time(), counter_offset=1)}
 

@@ -98,6 +98,9 @@ class EmergencyCase(Base):
     # Date et heure d'arrivée du patient aux urgences (saisie à l'ouverture,
     # défaut = maintenant, jamais dans le futur).
     arrived_at: Mapped[float | None] = mapped_column(Float)
+    # Motif d'ouverture saisi par l'agent (texte court). Jamais écrasé par le
+    # médecin : ses précisions éventuelles sont stockées à part (autorisation).
+    opening_reason: Mapped[str | None] = mapped_column(Text)
     informed_at: Mapped[float | None] = mapped_column(Float)
     opposed_at: Mapped[float | None] = mapped_column(Float)
     degraded_reason: Mapped[str | None] = mapped_column(String)

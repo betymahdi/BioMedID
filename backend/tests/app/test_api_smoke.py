@@ -115,13 +115,18 @@ def test_parcours_api_empreinte_seule(client_ctx):
     assert r.json()["modalities"] == ["fingerprint"]
 
     agent = _login(client, secrets, Role.EMERGENCY_AGENT)
-    assert client.post("/emergencies", headers=_h(agent), json={"case_id": "CASE_1"}).status_code == 200
+    opened = client.post("/emergencies", headers=_h(agent),
+                         json={"opening_reason": "patient inconscient"})
+    assert opened.status_code == 200, opened.text
+    case_id = opened.json()["case_id"]  # §A.1 : identifiant généré par le serveur
+    assert case_id.startswith("CAS-")
+    assert opened.json()["opening_reason"] == "patient inconscient"
 
     # 2) Le médecin approuve la demande AUTOMATIQUE du dossier : aucun agent_id ni
     #    identifiant d'autorisation n'est saisi ; TOTP frais obligatoire.
     doc = _login(client, secrets, Role.DOCTOR)
     r = client.post("/emergencies/authorizations", headers=_h(doc),
-                    json={"case_id": "CASE_1", "medical_reason": "urgence vitale",
+                    json={"case_id": case_id, "doctor_notes": "urgence vitale",
                           "identity_unknown": True, "care_necessary": True,
                           "code": pyotp.TOTP(secrets[Role.DOCTOR]).at(time.time(), counter_offset=1)})
     assert r.status_code == 200, r.text
@@ -130,7 +135,7 @@ def test_parcours_api_empreinte_seule(client_ctx):
 
     # 3) L'agent effectue le 1:N SANS saisir de code (autorisation résolue côté serveur).
     r = client.post("/emergencies/search", headers=_h(agent),
-                    data={"case_id": "CASE_1", "degraded_reason": "Visage masqué"},
+                    data={"case_id": case_id, "degraded_reason": "Visage masqué"},
                     files={"fingerprint": ("q.png", png, "image/png")})
     assert r.status_code == 200, r.text
     body = r.json()
@@ -140,11 +145,11 @@ def test_parcours_api_empreinte_seule(client_ctx):
     assert body["outcome"] == "candidat_non_confirme"
 
     # 4) Décision 2 : accès résumé (provenance vérifiée) puis lecture minimale.
-    r = client.post("/emergencies/CASE_1/summary-access", headers=_h(doc),
+    r = client.post(f"/emergencies/{case_id}/summary-access", headers=_h(doc),
                     json={"candidate_id": patient_id, "reason": "corr. forte"})
     assert r.status_code == 200, r.text
     grant_id = r.json()["grant_id"]
-    r = client.post("/emergencies/CASE_1/summary", headers=_h(doc),
+    r = client.post(f"/emergencies/{case_id}/summary", headers=_h(doc),
                     data={"candidate_id": patient_id, "grant_id": grant_id})
     assert r.status_code == 200, r.text
     assert r.json()["vital_alerts"] == "allergie pénicilline"
@@ -231,15 +236,22 @@ def test_autorisation_et_reprise_apres_rejet(client_ctx, monkeypatch):
     monkeypatch.setattr(time, "time", lambda: instant)
     doc = _login(client, secrets, Role.DOCTOR)
     totp = pyotp.TOTP(secrets[Role.DOCTOR])
-    decision = {"case_id": "CAS-A", "medical_reason": "simulation",
+
+    # Aucune demande tant que le cas n'est pas ouvert (le médecin ne voit rien) :
+    # refus AVANT toute vérification de code (le code de connexion n'est pas brûlé).
+    assert client.post("/emergencies/authorizations", headers=_h(doc),
+                       json={"case_id": "CAS-inexistant", "doctor_notes": "x",
+                             "identity_unknown": True, "care_necessary": True,
+                             "code": totp.at(instant)}).status_code == 403
+    opened = client.post("/emergencies", headers=_h(agent), json={"opening_reason": "simulation"})
+    assert opened.is_success
+    case_id = opened.json()["case_id"]  # identifiant généré par le serveur
+    decision = {"case_id": case_id, "doctor_notes": "simulation",
                 "identity_unknown": True, "care_necessary": True, "code": totp.at(instant)}
 
     def approve(**updates):
         return client.post("/emergencies/authorizations", headers=_h(doc), json={**decision, **updates})
 
-    # Aucune demande tant que le cas n'est pas ouvert (le médecin ne voit rien).
-    assert approve().status_code == 403
-    assert client.post("/emergencies", headers=_h(agent), json={"case_id": "CAS-A"}).is_success
     # Les deux attestations sont obligatoires (rejet AVANT toute vérification de code).
     assert approve(care_necessary=False).status_code == 422
     assert approve(identity_unknown=False).status_code == 422
@@ -259,11 +271,11 @@ def test_autorisation_et_reprise_apres_rejet(client_ctx, monkeypatch):
 
     def search(reason="main indisponible", png=None):
         return client.post("/emergencies/search", headers=_h(agent),
-                           data={"case_id": "CAS-A", "degraded_reason": reason},
+                           data={"case_id": case_id, "degraded_reason": reason},
                            files={"face": ("test.png", png or _flat_png(), "image/png")})
 
     # §4 : l'agent interroge le statut (débloqué = active), sans jamais voir d'identifiant.
-    status = client.get("/emergencies/CAS-A/authorization-status", headers=_h(agent)).json()
+    status = client.get(f"/emergencies/{case_id}/authorization-status", headers=_h(agent)).json()
     assert status["status"] == "active" and status["remaining_seconds"] > 0
     # Une capture inexploitable ne consomme pas l'autorisation (extraction avant consommation).
     assert search(png=b"invalid").status_code == 422
@@ -274,7 +286,7 @@ def test_autorisation_et_reprise_apres_rejet(client_ctx, monkeypatch):
     assert result.json()["temporary_identity_id"]
     # Usage unique : l'autorisation est consommée, plus aucune active -> refus.
     assert search().status_code == 403
-    assert client.get("/emergencies/CAS-A/authorization-status",
+    assert client.get(f"/emergencies/{case_id}/authorization-status",
                       headers=_h(agent)).json()["status"] == "consumed"
     assert len(calls) == 2
 
@@ -328,7 +340,8 @@ def test_controle_etablissement_des_routes_metier_et_audit(client_ctx, monkeypat
     monkeypatch.setattr(AuthService, "authenticate",
                         lambda self, token: replace(authenticate(self, token), hospital_id="AUTRE"))
     assert client.get("/audit/events", headers=_h(audit)).status_code == 403
-    assert client.post("/emergencies", headers=_h(agent), json={}).status_code == 403
+    assert client.post("/emergencies", headers=_h(agent),
+                       json={"opening_reason": "x"}).status_code == 403
 
 
 def test_fichiers_publics_limites(client_ctx):
