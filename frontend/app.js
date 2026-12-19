@@ -102,6 +102,47 @@ function uploads(id) {
   return data;
 }
 
+// §E : retour immédiat succès/échec par image (visage, empreinte), avec un
+// indicateur de chargement et la raison courte du contrôle qualité. On ne montre
+// jamais l'image traitée, ni le BioHash, ni un score.
+function captureState(input) {
+  if (!input._state) {
+    input._state = document.createElement("p");
+    input._state.className = "capture-state";
+    input.closest("label").after(input._state);
+  }
+  return input._state;
+}
+function setState(input, cls, text) {
+  const s = captureState(input);
+  s.className = "capture-state" + (cls ? " state " + cls : "");
+  s.textContent = text || "";
+}
+async function checkCapture(input, modality) {
+  const file = input.files[0];
+  if (!file) return setState(input, "", "");
+  if (!file.size || file.size > 10 * 1024 * 1024) {
+    input.value = ""; return setState(input, "err", "Fichier vide ou supérieur à 10 Mo");
+  }
+  setState(input, "busy", "Vérification…");
+  const token = input.value;  // ignore un résultat périmé si l'image a changé entre-temps
+  const body = new FormData();
+  body.set("modality", modality); body.set("file", file);
+  try {
+    const data = await call("/captures/check", body);
+    if (input.value !== token) return;
+    setState(input, data.status === "ok" ? "ok" : "err", data.reason);
+  } catch (e) {
+    if (input.value === token) setState(input, "err", e.message);
+  }
+}
+function wireCapture(id, modality) {
+  el(id).addEventListener("change", () => checkCapture(el(id), modality));
+}
+wireCapture("enr_face", "face"); wireCapture("enr_finger", "fingerprint");
+wireCapture("em_face", "face"); wireCapture("em_finger", "fingerprint");
+function clearCaptureStates(...ids) { for (const id of ids) setState(el(id), "", ""); }
+
 action("choices", async () => {
   const summary = checked("summary_consent");
   const result = await call("/patients/consent", {granted:checked("consent"), informed:checked("informed"),
@@ -115,6 +156,7 @@ action("choices", async () => {
 });
 function resetEnrollment() {
   el("choices").reset(); el("enroll-form").reset(); patient = null;
+  clearCaptureStates("enr_face", "enr_finger");
   show("choices", true); show("enroll-form", false);
 }
 action("enroll-form", async () => {
@@ -164,6 +206,7 @@ el("degraded").onchange = reason;
 function lockCapture() {
   clearTimeout(expiration);
   el("search").reset(); reason();
+  clearCaptureStates("em_face", "em_finger");
   el("capture").disabled = true;
 }
 function resetCase() {

@@ -55,7 +55,9 @@ class BiometricExtractors:
         try:
             template = self._face_engine.extract_template(image_bytes, mime_type)
         except FaceError as exc:
-            raise InputValidationError("Visage inexploitable. Reprenez la capture.") from exc
+            err = InputValidationError("Visage inexploitable. Reprenez la capture.")
+            err.reason_code = exc.code  # code sûr (pas de détail interne) pour le retour de capture
+            raise err from exc
         return deserialize_template(template.template_bytes).numpy().astype(np.float32)
 
     def extract_fingerprint(self, image_bytes: bytes, mime_type: str) -> np.ndarray:

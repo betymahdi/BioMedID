@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from PIL import Image
 from pydantic import BaseModel, Field
 
-from backend.app.api.extractors import BiometricExtractors
+from backend.app.api.extractors import BiometricExtractors, FaceEngineUnavailable
 from backend.app.api.uploads import FILE_LIMIT, CaptureRoute
 from backend.app.biohash.config import BioHashSettings
 from backend.app.biohash.core import BioHashError
@@ -109,6 +109,40 @@ def _captures_from_uploads(ctx: AppContext, face: UploadFile | None,
     return captures
 
 
+# §E : raisons courtes et SÛRES du contrôle qualité (jamais de détail interne,
+# ni image, ni BioHash, ni score). Mappées depuis les codes d'erreur E3.
+_CAPTURE_REASONS = {
+    "NO_FACE": "Aucun visage détecté",
+    "MULTIPLE_FACES": "Plusieurs visages détectés",
+    "LOW_FACE_QUALITY": "Visage flou ou mal éclairé",
+    "LOW_FINGERPRINT_QUALITY": "Empreinte trop faible ou floue",
+    "INVALID_IMAGE": "Image invalide (format ou résolution)",
+}
+
+
+def _check_one_capture(ctx: AppContext, modality: str, upload: UploadFile) -> tuple[bool, str]:
+    """Valide UNE capture et renvoie (succès, raison courte). Ne renvoie jamais
+    l'image, le BioHash ni un score ; seulement un verdict lisible."""
+    try:
+        data = upload.file.read(FILE_LIMIT + 1)
+        if not data or len(data) > FILE_LIMIT:
+            return False, "Fichier vide ou supérieur à 10 Mo"
+        with Image.open(io.BytesIO(data)) as image:
+            if image.width * image.height > 16_000_000 or Image.MIME.get(image.format) != upload.content_type:
+                return False, "Format ou dimensions d'image invalides"
+        extract = ctx.extractors.extract_face if modality == "face" else ctx.extractors.extract_fingerprint
+        extract(data, upload.content_type)
+    except FingerprintError as exc:
+        return False, _CAPTURE_REASONS.get(exc.code, "Empreinte inexploitable")
+    except InputValidationError as exc:
+        return False, _CAPTURE_REASONS.get(getattr(exc, "reason_code", ""), "Visage inexploitable")
+    except (BioHashError, OSError, ValueError, Image.DecompressionBombError):
+        return False, "Image illisible ou format invalide"
+    finally:
+        upload.file.close()
+    return True, "Capturé"
+
+
 def _parse_timestamp(raw: str) -> float:
     """Convertit l'en-tête ``X-Timestamp`` en float ; en-tête non numérique ->
     ``InputValidationError`` (422) plutôt qu'un 500 non maîtrisé."""
@@ -148,6 +182,7 @@ def create_app(ctx: AppContext) -> FastAPI:
     EnrollAgent = Annotated[Actor, Depends(deps.require_permission(Permission.ENROLL))]
     SearchAgent = Annotated[Actor, Depends(deps.require_permission(Permission.SEARCH_1N))]
     CaseReader = Annotated[Actor, Depends(deps.require_roles(Role.EMERGENCY_AGENT, Role.DOCTOR))]
+    CaptureChecker = Annotated[Actor, Depends(deps.require_roles(Role.ENROLLMENT_AGENT, Role.EMERGENCY_AGENT))]
     Doctor = Annotated[Actor, Depends(deps.require_permission(Permission.ACCESS_MEDICAL_SUMMARY))]
     Admin = Annotated[Actor, Depends(deps.require_permission(Permission.MANAGE_REFERENCES_ADMIN))]
     AntiReplay = Annotated[None, Depends(deps.anti_replay())]
@@ -182,6 +217,14 @@ def create_app(ctx: AppContext) -> FastAPI:
                                          vital_alerts=vital_alerts, blood_group=blood_group),
         )
         return {"patient_id": result.patient_id, "modalities": result.modalities}
+
+    @uploads.post("/captures/check")
+    def capture_check(actor: CaptureChecker,
+                      modality: Annotated[Literal["face", "fingerprint"], Form()],
+                      file: UploadFile) -> dict:
+        # §E : retour immédiat succès/échec par image (sans image, BioHash ni score).
+        ok, reason = _check_one_capture(ctx, modality, file)
+        return {"status": "ok" if ok else "fail", "reason": reason}
 
     @app.get("/patients/{patient_id}/consent")
     def consent_choices(patient_id: str, actor: EnrollAgent) -> dict:
