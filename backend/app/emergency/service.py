@@ -109,19 +109,30 @@ class EmergencyService:
     # ------------------------------------------------------------------
     # Ouverture de dossier d'urgence
     # ------------------------------------------------------------------
-    def open_case(self, actor: Actor, case_id: str) -> None:
+    def open_case(self, actor: Actor, case_id: str, *,
+                  arrived_at: float | None = None, now: float | None = None) -> None:
         require_permission(actor.role, Permission.SEARCH_1N)
         if actor.hospital_id != self._biohash.hospital_id or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", case_id):
             raise InputValidationError("Identifiant ou établissement invalide")
+        now = time.time() if now is None else now
+        # Heure d'arrivée : défaut = maintenant, jamais dans le futur (tolérance
+        # d'horloge d'une minute pour un client légèrement en avance).
+        arrived_at = now if arrived_at is None else float(arrived_at)
+        if arrived_at > now + 60:
+            raise InputValidationError("L'heure d'arrivée ne peut pas être dans le futur")
         with self._sf() as session:
             session.add(EmergencyCaseRow(case_id=case_id, hospital_id=actor.hospital_id,
-                                         opened_by=actor.staff_id, status="open"))
+                                         opened_by=actor.staff_id, status="open", arrived_at=arrived_at))
             try:
                 session.commit()
             except IntegrityError as exc:
                 raise LifecycleError("Identifiant de cas indisponible") from exc
         self._sec.audit.record(AuditAction.CASE_OPENED, actor=actor.staff_id, role=actor.role,
                                outcome="open", case_id=case_id)
+        # §2 : une DEMANDE d'autorisation (pending) est créée automatiquement,
+        # liée au dossier + agent + hôpital. Son identifiant n'est jamais exposé.
+        self._sec.authz.create_authorization_request(
+            actor, case_id, hospital_id=actor.hospital_id, now=now)
 
     def _case(self, session, actor: Actor, case_id: str, *, writable=True):
         case = session.get(EmergencyCaseRow, case_id)
@@ -156,6 +167,46 @@ class EmergencyService:
         with self._sf() as session:
             self._case(session, agent, case_id)
         return row["expires_at"]
+
+    def authorization_inbox(self, doctor: Actor) -> list[dict]:
+        """§3 : boîte « À autoriser » du médecin — demandes ``pending`` de SON
+        hôpital, enrichies de l'heure d'arrivée du dossier. Jamais d'``authorization_id``."""
+        require_permission(doctor.role, Permission.AUTHORIZE_SEARCH)
+        pending = self._sec.authz.list_pending_requests(doctor)
+        inbox: list[dict] = []
+        with self._sf() as session:
+            for req in pending:
+                case = session.get(EmergencyCaseRow, req["case_id"])
+                if case is None or case.hospital_id != doctor.hospital_id:
+                    continue
+                inbox.append({
+                    "case_id": req["case_id"], "agent_id": req["agent_id"],
+                    "requested_at": req["requested_at"], "arrived_at": case.arrived_at,
+                })
+        return inbox
+
+    def authorization_status(self, agent: Actor, case_id: str, *, now: float | None = None) -> dict:
+        """§4 : statut de l'autorisation du dossier pour l'agent (sondage 3 s)."""
+        with self._sf() as session:
+            self._case(session, agent, case_id, writable=False)  # anti-IDOR : agent = ouvreur du cas
+        return self._sec.authz.case_authorization_status(agent, case_id, now=now)
+
+    def run_search_for_agent(
+        self, agent: Actor, *, case_id: str,
+        query_captures, nonce: str, timestamp: float, degraded_reason: str = "",
+        now: float | None = None,
+    ) -> EmergencyResult:
+        """§4 : recherche sans que l'agent ne saisisse d'identifiant. Le serveur
+        **résout** l'autorisation active (dossier + agent + hôpital + finalité) ;
+        tous les contrôles de ``run_emergency_search`` restent appliqués."""
+        authorization_id = self._sec.authz.active_authorization_for(case_id, agent, now=now)
+        if not authorization_id:
+            raise SearchNotAuthorizedError("Aucune autorisation active pour ce dossier")
+        return self.run_emergency_search(
+            agent, case_id=case_id, authorization_id=authorization_id,
+            query_captures=query_captures, nonce=nonce, timestamp=timestamp,
+            degraded_reason=degraded_reason, now=now,
+        )
 
     def record_followup(self, doctor: Actor, case_id: str, *, opposed: bool) -> None:
         require_permission(doctor.role, Permission.ACCESS_MEDICAL_SUMMARY)

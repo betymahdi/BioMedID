@@ -54,6 +54,7 @@ class AuditAction(str, Enum):
     ACCOUNT_SUSPENDED = "account_suspended"
     ACCOUNT_REACTIVATED = "account_reactivated"
     SESSION_REVOKED = "session_revoked"
+    AUTHORIZATION_REQUESTED = "authorization_requested"
     AUTHORIZATION_CREATED = "authorization_created"
     AUTHORIZATION_ACTIVATED = "authorization_activated"
     AUTHORIZATION_REVOKED = "authorization_revoked"

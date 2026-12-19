@@ -95,6 +95,9 @@ class EmergencyCase(Base):
 
     case_id: Mapped[str] = mapped_column(String, primary_key=True)
     hospital_id: Mapped[str] = mapped_column(String, nullable=False, default="HOP_DEMO")
+    # Date et heure d'arrivée du patient aux urgences (saisie à l'ouverture,
+    # défaut = maintenant, jamais dans le futur).
+    arrived_at: Mapped[float | None] = mapped_column(Float)
     informed_at: Mapped[float | None] = mapped_column(Float)
     opposed_at: Mapped[float | None] = mapped_column(Float)
     degraded_reason: Mapped[str | None] = mapped_column(String)

@@ -35,6 +35,7 @@ from backend.app.security.errors import (
     AuthorizationError,
     AuthorizationExpiredError,
     InputValidationError,
+    LifecycleError,
     MfaRequiredError,
     SearchNotAuthorizedError,
 )
@@ -43,6 +44,9 @@ from backend.app.security.rbac import Permission, require_permission
 
 DEFAULT_PURPOSE = "emergency_1n"
 RESULT_TTL_SECONDS = 24 * 60 * 60  # Durée proposée pour un exercice local.
+# Fenêtre de vie d'une DEMANDE (pending) avant approbation : le minuteur strict de
+# 10 min (usage unique) ne démarre qu'à l'approbation par le médecin.
+REQUEST_TTL_SECONDS = 30 * 60
 
 
 class SummaryAccessError(AuthorizationError):
@@ -174,6 +178,193 @@ class AuthorizationService:
             )
         self._conn.commit()
         return len(rows)
+
+    # ------------------------------------------------------------------
+    # §2–§4 : flux demande → approbation/refus (sans copier-coller de code)
+    # ------------------------------------------------------------------
+    def create_authorization_request(
+        self, agent: Actor, case_id: str, *, hospital_id: str,
+        purpose: str = DEFAULT_PURPOSE, now: float | None = None,
+    ) -> str:
+        """§2 : à l'ouverture d'un dossier, l'agent crée **automatiquement** une
+        **demande** en statut ``pending`` liée au dossier + agent demandeur +
+        hôpital. Pas de médecin, pas d'attestation, pas de TOTP : une demande
+        ``pending`` ne peut **jamais** être vérifiée/consommée. Son identifiant
+        n'est **jamais** renvoyé à l'utilisateur (usage interne serveur).
+        """
+        require_permission(agent.role, Permission.SEARCH_1N)
+        _require_mfa(agent)
+        if not isinstance(case_id, str) or not case_id.strip():
+            raise InputValidationError("case_id obligatoire")
+        if not isinstance(hospital_id, str) or not hospital_id.strip():
+            raise InputValidationError("hospital_id obligatoire")
+        if hospital_id != agent.hospital_id:
+            raise InputValidationError("Hôpital de l'agent incohérent")
+        now = time.time() if now is None else now
+        # Une seule demande vivante (pending/active) par dossier.
+        if self._conn.execute(
+            "SELECT 1 FROM search_authorizations WHERE case_id=? AND status IN ('pending','active')",
+            (case_id,),
+        ).fetchone():
+            raise LifecycleError("Une demande d'autorisation existe déjà pour ce dossier")
+        authorization_id = "AUTH_" + uuid.uuid4().hex
+        # doctor_id / medical_reason : remplis à l'approbation (NOT NULL -> '').
+        self._conn.execute(
+            "INSERT INTO search_authorizations "
+            "(authorization_id, case_id, doctor_id, agent_id, hospital_id, purpose, "
+            " medical_reason, issued_at, expires_at, status, attested_at) "
+            "VALUES (?, ?, '', ?, ?, ?, '', ?, ?, 'pending', NULL)",
+            (authorization_id, case_id, agent.staff_id, hospital_id, purpose,
+             now, now + REQUEST_TTL_SECONDS),
+        )
+        self._conn.commit()
+        self._audit.record(
+            AuditAction.AUTHORIZATION_REQUESTED, actor=agent.staff_id, role=agent.role,
+            outcome="pending", case_id=case_id, authorization_id=authorization_id,
+        )
+        return authorization_id
+
+    def list_pending_requests(self, doctor: Actor, *, now: float | None = None) -> list[dict]:
+        """§3 : demandes ``pending`` de **l'hôpital du médecin** (boîte « À autoriser »).
+        N'expose **jamais** ``authorization_id``. Un médecin d'un autre hôpital ne
+        voit rien (filtre ``hospital_id``).
+        """
+        require_permission(doctor.role, Permission.AUTHORIZE_SEARCH)
+        _require_mfa(doctor)
+        now = time.time() if now is None else now
+        rows = self._conn.execute(
+            "SELECT case_id, agent_id, issued_at FROM search_authorizations "
+            "WHERE status='pending' AND hospital_id=? AND expires_at>? ORDER BY issued_at ASC",
+            (doctor.hospital_id, now),
+        ).fetchall()
+        return [{"case_id": r["case_id"], "agent_id": r["agent_id"], "requested_at": r["issued_at"]}
+                for r in rows]
+
+    def approve_authorization_request(
+        self, doctor: Actor, case_id: str, *, medical_reason: str, attested: bool = True,
+        purpose: str = DEFAULT_PURPOSE, ttl: int | None = None, now: float | None = None,
+    ) -> str:
+        """§3 : le médecin approuve la demande ``pending`` de CE dossier → ``active``.
+
+        Conserve toutes les règles : RBAC ``AUTHORIZE_SEARCH`` + MFA (TOTP frais
+        vérifié en amont par le routeur), **deux attestations**, **hôpital du
+        médecin**, **séparation agent/médecin**, liaison dossier+agent+hôpital+
+        finalité, **expiration 10 min**, usage unique. Transition **atomique**
+        (``WHERE status='pending'``) : une demande déjà traitée ne peut être rejouée.
+        """
+        require_permission(doctor.role, Permission.AUTHORIZE_SEARCH)
+        _require_mfa(doctor)
+        if not isinstance(case_id, str) or not case_id.strip():
+            raise InputValidationError("case_id obligatoire")
+        if not isinstance(medical_reason, str) or not medical_reason.strip():
+            raise InputValidationError("Justification médicale obligatoire")
+        if not attested:
+            raise InputValidationError("Les deux attestations sont requises")
+        now = time.time() if now is None else now
+        row = self._conn.execute(
+            "SELECT * FROM search_authorizations WHERE case_id=? AND status='pending' AND hospital_id=?",
+            (case_id, doctor.hospital_id),
+        ).fetchone()
+        if row is None:
+            self._audit.record(
+                AuditAction.SEARCH_REFUSED, actor=doctor.staff_id, role=doctor.role,
+                outcome="refused", reason_code="NO_PENDING_REQUEST", case_id=case_id)
+            raise SearchNotAuthorizedError("Aucune demande à approuver pour ce dossier")
+        # §3.c : le médecin qui autorise ne peut pas être l'agent de capture.
+        if row["agent_id"] == doctor.staff_id:
+            raise AuthorizationError("Le médecin qui autorise ne peut pas être l'agent de capture")
+        authorization_id = row["authorization_id"]
+        if row["expires_at"] <= now:
+            self._conn.execute(
+                "UPDATE search_authorizations SET status='expired' "
+                "WHERE authorization_id=? AND status='pending'", (authorization_id,))
+            self._conn.commit()
+            self._audit.record(
+                AuditAction.AUTHORIZATION_EXPIRED, actor=doctor.staff_id, role=doctor.role,
+                outcome="refused", case_id=case_id, authorization_id=authorization_id)
+            raise AuthorizationExpiredError("Demande expirée")
+        ttl = self._settings.authorization_ttl_seconds if ttl is None else ttl
+        ttl = min(600, ttl)  # usage unique, 10 min maximum à partir de l'approbation
+        cur = self._conn.execute(
+            "UPDATE search_authorizations SET status='active', doctor_id=?, medical_reason=?, "
+            "purpose=?, attested_at=?, issued_at=?, expires_at=? "
+            "WHERE authorization_id=? AND case_id=? AND status='pending'",
+            (doctor.staff_id, medical_reason, purpose, now, now, now + ttl, authorization_id, case_id),
+        )
+        self._conn.commit()
+        if cur.rowcount != 1:
+            raise AuthorizationAlreadyUsedError("Demande déjà traitée")
+        self._audit.record(
+            AuditAction.AUTHORIZATION_ACTIVATED, actor=doctor.staff_id, role=doctor.role,
+            outcome="active", case_id=case_id, authorization_id=authorization_id,
+        )
+        return authorization_id
+
+    def refuse_authorization_request(self, doctor: Actor, case_id: str, *, now: float | None = None) -> str:
+        """§3 : le médecin **refuse** la demande ``pending`` de CE dossier → ``revoked``.
+        Transition atomique (anti-rejeu) ; auditée (``authorization_refused``)."""
+        require_permission(doctor.role, Permission.AUTHORIZE_SEARCH)
+        _require_mfa(doctor)
+        now = time.time() if now is None else now
+        row = self._conn.execute(
+            "SELECT authorization_id FROM search_authorizations "
+            "WHERE case_id=? AND status='pending' AND hospital_id=?",
+            (case_id, doctor.hospital_id),
+        ).fetchone()
+        if row is None:
+            raise SearchNotAuthorizedError("Aucune demande à refuser pour ce dossier")
+        cur = self._conn.execute(
+            "UPDATE search_authorizations SET status='revoked' "
+            "WHERE authorization_id=? AND status='pending'", (row["authorization_id"],))
+        self._conn.commit()
+        if cur.rowcount != 1:
+            raise AuthorizationAlreadyUsedError("Demande déjà traitée")
+        self._audit.record(
+            AuditAction.AUTHORIZATION_REFUSED, actor=doctor.staff_id, role=doctor.role,
+            outcome="refused", case_id=case_id, authorization_id=row["authorization_id"],
+        )
+        return row["authorization_id"]
+
+    def case_authorization_status(self, agent: Actor, case_id: str, *, now: float | None = None) -> dict:
+        """§4 : statut de l'autorisation du dossier pour **cet agent** (sondage 3 s).
+        Lecture seule (ne mute rien) ; n'expose **jamais** ``authorization_id``.
+        Renvoie ``status`` (none/pending/active/consumed/revoked/expired) et le
+        **temps restant** (secondes) quand la recherche est débloquée (active)."""
+        require_permission(agent.role, Permission.SEARCH_1N)
+        _require_mfa(agent)
+        now = time.time() if now is None else now
+        row = self._conn.execute(
+            "SELECT status, expires_at FROM search_authorizations "
+            "WHERE case_id=? AND agent_id=? AND hospital_id=? ORDER BY issued_at DESC LIMIT 1",
+            (case_id, agent.staff_id, agent.hospital_id),
+        ).fetchone()
+        if row is None:
+            return {"status": "none", "remaining_seconds": 0}
+        status, remaining = row["status"], 0
+        if status == AuthorizationStatus.ACTIVE.value:
+            if row["expires_at"] <= now:
+                status = AuthorizationStatus.EXPIRED.value
+            else:
+                remaining = int(row["expires_at"] - now)
+        elif status == AuthorizationStatus.PENDING.value and row["expires_at"] <= now:
+            status = AuthorizationStatus.EXPIRED.value
+        return {"status": status, "remaining_seconds": remaining}
+
+    def active_authorization_for(self, case_id: str, agent: Actor, *, now: float | None = None) -> str | None:
+        """§4 : résout **côté serveur** l'autorisation ACTIVE liée à ce dossier +
+        cet agent + son hôpital + la finalité + attestée. L'agent ne saisit donc
+        jamais d'identifiant. Ne consomme rien ; renvoie ``None`` si aucune."""
+        require_permission(agent.role, Permission.SEARCH_1N)
+        _require_mfa(agent)
+        now = time.time() if now is None else now
+        row = self._conn.execute(
+            "SELECT authorization_id FROM search_authorizations "
+            "WHERE case_id=? AND agent_id=? AND hospital_id=? AND purpose=? "
+            "AND status='active' AND attested_at IS NOT NULL AND expires_at>? "
+            "ORDER BY issued_at DESC LIMIT 1",
+            (case_id, agent.staff_id, agent.hospital_id, DEFAULT_PURPOSE, now),
+        ).fetchone()
+        return row["authorization_id"] if row else None
 
     # ------------------------------------------------------------------
     # Contrôles pour l'agent des urgences (RBAC + liaison + cycle de vie)
