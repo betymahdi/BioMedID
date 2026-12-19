@@ -5,6 +5,30 @@ Règle : chaque modification est listée ici avec **raison**, **fichier** et **t
 Les modules E2 (`backend/app/security`) et E3 (`fusion`, `biometrics`) ne sont pas
 modifiés en silence ; les tests existants restent verts (ou sont adaptés et justifiés).
 
+## UX interface (`feat/ux-interface`, depuis `feat/ux-autorisation`)
+
+**Objectif : flux de dossier plus sûr et lisible, suppression de l'identité
+temporaire manuelle, textes simples, design propre, retour qualité par image.**
+Aucune règle de sécurité abaissée ; un commit par étape ; ni clés, ni `.env`, ni
+bases locales, ni chiffres d'évaluation touchés.
+
+| Étape | Apport | Fichiers | Tests |
+|---|---|---|---|
+| A · Flux dossier | Identifiant **généré par le serveur** (jamais saisi par l'agent, renvoyé en lecture seule). **Motif d'ouverture** de l'agent obligatoire (API non vide) ; le médecin le voit dans « À autoriser » et peut ajouter des **précisions séparées** (facultatives) qui **n'écrasent jamais** le motif de l'agent (motif stocké sur le dossier `opening_reason` ; précisions → justification de l'autorisation, sinon repli sur le motif). Migration app sans perte. | `db/models.py`, `db/base.py`, `emergency/service.py`, `security/router.py`, `api/main.py`, `frontend/{index.html,app.js}` | `test_ux_interface.py` (identifiant auto, motif+précisions conservés, repli) ; tests existants adaptés |
+| B · Sans biométrie | Retrait de l'**identité temporaire manuelle** (formulaire, route `/temporary-identity`, service `set_manual_identity`, test). Remplacée par un bouton unique **« Poursuivre sans biométrie »** (médecin) : ferme la recherche (`status=closed`), audit `care_without_biometrics`, aucun résumé. La création **automatique** d'identité temporaire (recherche non concluante) et la table restent ; aucune donnée supprimée. | `security/audit.py`, `emergency/service.py`, `api/main.py`, `frontend/{index.html,app.js}` | `test_ux_interface.py` (fermeture, audit, séparation des rôles) |
+| C · Textes | Réécriture des libellés/messages (surtout enrôlement) en français simple et court, une idée par phrase, mentions légales réduites. Identifiants d'éléments inchangés. | `frontend/index.html` | parcours navigateur (`frontend/tests`) |
+| D · Design | Un seul fichier CSS : cartes, couleur principale sobre, étapes numérotées, **états succès/erreur/attente/en cours avec couleur + icône**, contraste, responsive, thème sombre auto. | `frontend/style.css` | — |
+| E · Capture | Route `POST /captures/check` (agents) : verdict **Capturé/Échec** par image + **raison courte** mappée depuis les codes qualité (aucun visage, flou, empreinte faible, format…), **sans** image, BioHash ni score. Frontend : spinner puis vert/rouge, re-capture possible, à l'enrôlement **et** en urgence. | `api/extractors.py`, `api/main.py`, `frontend/app.js` | `test_ux_interface.py` (succès/échec, réservé aux agents) |
+| F · Vérification | Tests ajoutés (ci-dessus) et existants adaptés (`frontend/tests/test_workflow.py` au nouveau flux). | — | `pytest`, `ruff`, `bandit`, `node --check` |
+
+**Note (identité temporaire).** La saisie manuelle d'une identité temporaire
+relève désormais de la **procédure habituelle de l'hôpital**, hors prototype.
+Aucun chiffre ni résultat inventé.
+
+**Résultats** : `pytest` **381 passés, 3 ignorés** (environnement : visages
+externes ×2, Playwright ×1) ; `ruff`/`bandit` **propres** sur le code modifié ;
+`frontend/app.js` valide (`node --check`).
+
 ## UX d'autorisation (`feat/ux-autorisation`, depuis `feat/usecase-final`)
 
 **Objectif : supprimer le copier-coller du code d'autorisation entre agent et

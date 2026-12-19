@@ -117,20 +117,24 @@ médecin se désigne lui-même comme agent de capture.
 
 ### 5.2 Phase B — Urgence
 
-1. **Ouverture du dossier** d'urgence par l'agent des urgences, avec l'**heure
-   d'arrivée** du patient (défaut = maintenant, modifiable, **jamais dans le
-   futur**). À l'ouverture, le serveur crée **automatiquement** une **demande
-   d'autorisation** en statut `pending`, **liée** au dossier, à l'**agent
-   demandeur** et à l'**hôpital**. L'**identifiant d'autorisation n'est jamais
-   affiché ni saisi** par un utilisateur (fin du copier-coller d'un code
-   `AUTH_…` entre agent et médecin). Les captures restent désactivées.
+1. **Ouverture du dossier** d'urgence par l'agent des urgences. L'**identifiant
+   du dossier est généré par le serveur** et affiché en lecture seule : l'agent
+   ne le saisit jamais. L'agent saisit un **motif d'ouverture** (texte court
+   obligatoire) et l'**heure d'arrivée** du patient (défaut = maintenant,
+   modifiable, **jamais dans le futur**). À l'ouverture, le serveur crée
+   **automatiquement** une **demande d'autorisation** en statut `pending`,
+   **liée** au dossier, à l'**agent demandeur** et à l'**hôpital**.
+   L'**identifiant d'autorisation n'est jamais affiché ni saisi** par un
+   utilisateur (fin du copier-coller d'un code `AUTH_…`). Captures désactivées.
 2. **Décision 1 — Autorisation médecin** : le médecin voit, dans sa boîte
    « À autoriser », les demandes `pending` de **son hôpital** (dossier, heure
-   d'arrivée, agent), **rafraîchies automatiquement toutes les 3 s** (sondage
-   périodique, pas de WebSocket). Il choisit une demande, renseigne le motif,
-   **deux attestations** (nécessité vitale **et** patient inconscient sans
-   document) et un **code TOTP frais** (distinct de celui de la connexion), puis
-   **autorise ou refuse**. L'autorisation activée reste **liée** au dossier, à
+   d'arrivée, agent **et motif de l'agent**), **rafraîchies automatiquement
+   toutes les 3 s** (sondage périodique, pas de WebSocket). Il choisit une
+   demande, confirme ou refuse, peut ajouter des **précisions** dans un champ
+   **séparé** (le motif de l'agent n'est **jamais écrasé** : les deux textes sont
+   conservés), coche **deux attestations** (nécessité vitale **et** patient
+   inconscient sans document) et saisit un **code TOTP frais** (distinct de celui
+   de la connexion). L'autorisation activée reste **liée** au dossier, à
    l'**agent qui a ouvert le cas**, à l'**hôpital** et à la **finalité**
    (`agent_id`/`hospital_id` **obligatoires**, jamais NULL) ; elle **expire à
    10 min** et est **à usage unique**. Un médecin d'un autre hôpital ne voit ni
@@ -152,8 +156,12 @@ médecin se désigne lui-même comme agent de capture.
    les alertes vitales.
 6. **Information du patient** à son réveil ; **droit d'opposition** (l'opposition
    bloque le cas concerné).
-7. **Alternative non biométrique** : identité temporaire + saisie manuelle par
-   le médecin, à tout moment.
+7. **Poursuivre sans biométrie** : à tout moment, le médecin peut **fermer la
+   recherche biométrique** du dossier (bouton unique). Les soins continuent
+   selon la **procédure habituelle de l'hôpital** ; la décision est auditée et
+   aucun résumé n'est ouvert. La saisie manuelle d'une identité temporaire relève
+   de cette procédure habituelle, **hors prototype**. (Une identité temporaire
+   reste créée **automatiquement** quand la recherche 1:N est non concluante.)
 
 **Durées (simulation, à valider — cf. `docs/BILAN_1HOPITAL.md`) :** autorisation
 de recherche **10 min max, une seule comparaison** ; droit de lecture du résumé
