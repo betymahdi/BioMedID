@@ -21,9 +21,9 @@ from fastapi import APIRouter, Depends, FastAPI, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from PIL import Image
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
-from backend.app.api.extractors import BiometricExtractors, FaceEngineUnavailable
+from backend.app.api.extractors import BiometricExtractors
 from backend.app.api.uploads import FILE_LIMIT, CaptureRoute
 from backend.app.biohash.config import BioHashSettings
 from backend.app.biohash.core import BioHashError
@@ -75,8 +75,8 @@ class ConsentRequest(BaseModel):
 
 class OpenRequest(BaseModel):
     # §A.1 : l'identifiant du dossier est **généré par le serveur**, jamais fourni
-    # par le client. §A.2 : motif d'ouverture (texte court) obligatoire.
-    opening_reason: str = Field(min_length=1, max_length=200)
+    # par le client. §A.2 : motif d'ouverture (texte court) obligatoire et non vide.
+    opening_reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
     # §1 : heure d'arrivée aux urgences (epoch secondes). Défaut serveur =
     # maintenant ; jamais dans le futur (validé dans le service).
     arrived_at: float | None = Field(default=None, ge=0)
