@@ -10,11 +10,13 @@ Aucune règle de sécurité n'est abaissée (RBAC, hôpital, séparation des rô
 """
 from __future__ import annotations
 
+import io
 import time
 
 import pyotp
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from backend.app.api.extractors import BiometricExtractors
 from backend.app.api.main import AppContext, create_app
@@ -168,3 +170,66 @@ def test_capture_check_reserve_aux_agents(ctx):
     r = ctx["client"].post("/captures/check", headers=_h(doc), data={"modality": "fingerprint"},
                            files={"file": ("f.png", _fingerprint_png(), "image/png")})
     assert r.status_code == 403  # un médecin ne contrôle pas les captures
+
+
+# --- Bug 2 : enrôlement ne doit pas afficher « Échec » quand il réussit --------
+# Le contrôle de capture (/captures/check) et l'enrôlement (/enrollments) doivent
+# suivre la MÊME validation : jamais l'un qui rejette pendant que l'autre accepte.
+def _consent(ctx, agent) -> str:
+    r = ctx["client"].post("/patients/consent", headers=_h(agent),
+                           json={"granted": True, "informed": True, "identity_checked": True,
+                                 "notice_version": "v2", "emergency": True, "summary": True})
+    assert r.status_code == 200, r.text
+    return r.json()["patient_id"]
+
+
+def _fingerprint_tiff() -> bytes:
+    """Empreinte réaliste (qui passe le contrôle qualité) ré-encodée en TIFF réduit,
+    comme les images FVC2002. Ré-encodage sans perte depuis l'empreinte de test."""
+    img = Image.open(io.BytesIO(_fingerprint_png()))
+    img.thumbnail((256, 256))
+    buf = io.BytesIO()
+    img.save(buf, "TIFF")
+    return buf.getvalue()
+
+
+def test_check_et_enrolement_coherents_sur_image_valide(ctx):
+    agent = _login(ctx, Role.ENROLLMENT_AGENT)
+    pid = _consent(ctx, agent)
+    tiff = _fingerprint_tiff()
+    # Contrôle de capture : Capturé (succès).
+    chk = ctx["client"].post("/captures/check", headers=_h(agent), data={"modality": "fingerprint"},
+                             files={"file": ("f.tif", tiff, "image/tiff")})
+    assert chk.status_code == 200 and chk.json()["status"] == "ok", chk.text
+    # Enrôlement de la MÊME image : réussit (pas d'« Échec » résiduel possible).
+    enr = ctx["client"].post("/enrollments", headers=_h(agent), data={"patient_id": pid},
+                             files={"fingerprint": ("f.tif", tiff, "image/tiff")})
+    assert enr.status_code == 200, enr.text
+    assert enr.json()["modalities"] == ["fingerprint"]
+
+
+def test_check_et_enrolement_coherents_sur_rejet(ctx):
+    # Un libellé MIME non autorisé est refusé des DEUX côtés, jamais l'un sans l'autre.
+    agent = _login(ctx, Role.ENROLLMENT_AGENT)
+    pid = _consent(ctx, agent)
+    tiff = _fingerprint_tiff()
+    chk = ctx["client"].post("/captures/check", headers=_h(agent), data={"modality": "fingerprint"},
+                             files={"file": ("f.tif", tiff, "application/octet-stream")})
+    enr = ctx["client"].post("/enrollments", headers=_h(agent), data={"patient_id": pid},
+                             files={"fingerprint": ("f.tif", tiff, "application/octet-stream")})
+    assert chk.json()["status"] == "fail"
+    assert enr.status_code == 422  # cohérent : les deux refusent
+
+
+def test_enrolement_echoue_avec_message_exploitable(ctx):
+    # Qualité insuffisante : 422 avec un message lisible (le frontend l'affiche,
+    # il ne tombe pas sur « Opération refusée »).
+    agent = _login(ctx, Role.ENROLLMENT_AGENT)
+    pid = _consent(ctx, agent)
+    enr = ctx["client"].post("/enrollments", headers=_h(agent), data={"patient_id": pid},
+                             files={"fingerprint": ("f.png", _flat_png(), "image/png")})
+    assert enr.status_code == 422
+    assert enr.json()["error"]["message"]  # message présent et non vide
+    chk = ctx["client"].post("/captures/check", headers=_h(agent), data={"modality": "fingerprint"},
+                             files={"file": ("f.png", _flat_png(), "image/png")})
+    assert chk.json()["status"] == "fail" and chk.json()["reason"]

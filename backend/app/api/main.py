@@ -87,6 +87,23 @@ class FollowupRequest(BaseModel):
     opposed: bool
 
 
+# Borne anti-bombe de décompression, PARTAGÉE par l'enrôlement et le contrôle.
+_MAX_PIXELS = 16_000_000
+
+
+def _bounded_image(data: bytes) -> None:
+    """Bornes communes à l'enrôlement et au contrôle de capture : taille du fichier
+    et dimensions (anti-bombe). Le format réel (et le type MIME autorisé) est validé
+    par l'extracteur — source unique de vérité — et non par un libellé de navigateur,
+    qui varie (image/jpeg vs image/pjpeg, image/tiff vs image/tif…) et rejetait à tort
+    des images valides. L'enrôlement et le contrôle suivent ainsi la MÊME logique."""
+    if not data or len(data) > FILE_LIMIT:
+        raise InputValidationError("Capture vide ou supérieure à 10 Mo")
+    with Image.open(io.BytesIO(data)) as image:
+        if image.width * image.height > _MAX_PIXELS:
+            raise InputValidationError("Image trop grande (dimensions)")
+
+
 def _captures_from_uploads(ctx: AppContext, face: UploadFile | None,
                            fingerprint: UploadFile | None) -> dict:
     captures = {}
@@ -96,11 +113,7 @@ def _captures_from_uploads(ctx: AppContext, face: UploadFile | None,
             continue
         try:
             data = upload.file.read(FILE_LIMIT + 1)
-            if not data or len(data) > FILE_LIMIT:
-                raise InputValidationError("Capture vide ou supérieure à 10 Mo")
-            with Image.open(io.BytesIO(data)) as image:
-                if image.width * image.height > 16_000_000 or Image.MIME.get(image.format) != upload.content_type:
-                    raise InputValidationError("Format ou dimensions de capture invalides")
+            _bounded_image(data)
             captures[name] = extract(data, upload.content_type)
         except (FingerprintError, BioHashError, OSError, ValueError, Image.DecompressionBombError) as exc:
             raise InputValidationError("Capture inexploitable. Vérifiez le format et la qualité.") from exc
@@ -125,17 +138,14 @@ def _check_one_capture(ctx: AppContext, modality: str, upload: UploadFile) -> tu
     l'image, le BioHash ni un score ; seulement un verdict lisible."""
     try:
         data = upload.file.read(FILE_LIMIT + 1)
-        if not data or len(data) > FILE_LIMIT:
-            return False, "Fichier vide ou supérieur à 10 Mo"
-        with Image.open(io.BytesIO(data)) as image:
-            if image.width * image.height > 16_000_000 or Image.MIME.get(image.format) != upload.content_type:
-                return False, "Format ou dimensions d'image invalides"
+        _bounded_image(data)  # MÊME validation que l'enrôlement
         extract = ctx.extractors.extract_face if modality == "face" else ctx.extractors.extract_fingerprint
         extract(data, upload.content_type)
     except FingerprintError as exc:
         return False, _CAPTURE_REASONS.get(exc.code, "Empreinte inexploitable")
     except InputValidationError as exc:
-        return False, _CAPTURE_REASONS.get(getattr(exc, "reason_code", ""), "Visage inexploitable")
+        reason = _CAPTURE_REASONS.get(getattr(exc, "reason_code", ""))
+        return False, reason or exc.message or "Capture invalide"
     except (BioHashError, OSError, ValueError, Image.DecompressionBombError):
         return False, "Image illisible ou format invalide"
     finally:

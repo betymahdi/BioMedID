@@ -5,6 +5,16 @@ Règle : chaque modification est listée ici avec **raison**, **fichier** et **t
 Les modules E2 (`backend/app/security`) et E3 (`fusion`, `biometrics`) ne sont pas
 modifiés en silence ; les tests existants restent verts (ou sont adaptés et justifiés).
 
+## Corrections de champs et d'enrôlement (`feat/ux-interface`)
+
+Deux correctifs, un commit chacun ; aucune règle de sécurité abaissée ; ni clés,
+ni `.env`, ni bases locales touchées.
+
+| Bug | Cause réelle | Correctif | Fichiers | Test |
+|---|---|---|---|---|
+| 1 · Champs | « Motif de l'agent » (doc_opening) et « Agent » (doc_agent) étaient des `<input readonly>` : on tapait dedans sans effet. | Remplacés par un **affichage en bloc non éditable** (`.readout`). « Précisions du médecin » (doc_reason) reste éditable. Confirmé que `em_reason` est isolé du formulaire `#search` que le sondage réinitialise : le sondage 3 s n'efface/désactive/redessine jamais la saisie. | `frontend/{index.html,app.js,style.css}` | `frontend/tests/test_fields.py` (statique) + étape navigateur dans `test_workflow.py` |
+| 2 · Enrôlement | `/captures/check` et `/enrollments` dupliquaient une validation MIME fragile (`Image.MIME.get(format) != content_type`, dépendante du registre PIL et des libellés navigateur) → « Échec / Format invalide » sur des images valides. De plus, le chargement **paresseux de FaceNet** n'était pas protégé : deux requêtes concurrentes (contrôle + enrôlement) pouvaient le construire deux fois, l'une échouant pendant que l'autre réussissait. | **Validation unifiée** : une seule fonction `_bounded_image` (taille + dimensions) partagée par les deux routes ; le format/MIME est validé par l'**extracteur** (source unique de vérité) → les deux routes s'accordent toujours. Chargement FaceNet **protégé par verrou** (une seule construction). Frontend : message **précis** du serveur affiché, gestion du 422 `{detail:[…]}`, « Opération refusée » en dernier recours ; les vérifications de capture périmées sont annulées (compteur de génération) → **aucune « Échec » résiduelle** après un enrôlement réussi. | `backend/app/api/{main.py,extractors.py}`, `frontend/app.js` | `backend/tests/app/test_ux_interface.py` (check ⇔ enrôlement cohérents, image TIFF réduite réelle, message exploitable) |
+
 ## UX interface (`feat/ux-interface`, depuis `feat/ux-autorisation`)
 
 **Objectif : flux de dossier plus sûr et lisible, suppression de l'identité

@@ -54,7 +54,7 @@ def test_motif_ouverture_agent_isole_du_formulaire_de_recherche():
     # Les fonctions du sondage (applyStatus, lockCapture, pollStatus) ne touchent
     # NI le formulaire du dossier NI le champ motif : pas de reset/disable/redraw.
     poll_code = "".join(
-        re.findall(r"function (?:applyStatus|lockCapture|pollStatus)\b.*?\n}", JS, flags=re.S)
+        re.findall(r"function (?:applyStatus|lockCapture|pollStatus)\b.*?\n}", JS, flags=re.DOTALL)
     )
     assert poll_code, "fonctions de sondage introuvables"
     assert "em_reason" not in poll_code

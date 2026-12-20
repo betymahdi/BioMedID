@@ -61,9 +61,20 @@ async function call(url, body, method = "POST", token = TOKEN) {
   }
   if (!response.ok) {
     if (response.status === 401 && TOKEN && url !== "/emergencies/authorizations") location.reload();
-    throw Error(data.error?.message || "Opération refusée. Vérifiez les champs.");
+    throw Error(serverMessage(data) || "Opération refusée. Vérifiez les champs.");
   }
   return data;
+}
+
+// Message précis renvoyé par le serveur. On gère le format applicatif
+// {error:{message}} ET le 422 de validation FastAPI {detail:[{msg}]} / {detail:"…"}.
+// « Opération refusée » n'est qu'un ultime recours (voir call()).
+function serverMessage(data) {
+  if (!data || typeof data !== "object") return "";
+  if (data.error?.message) return data.error.message;
+  if (Array.isArray(data.detail)) return data.detail.map(d => d?.msg || d).filter(x => typeof x === "string").join(" ");
+  if (typeof data.detail === "string") return data.detail;
+  return "";
 }
 
 action("login-form", async () => {
@@ -119,21 +130,24 @@ function setState(input, cls, text) {
   s.textContent = text || "";
 }
 async function checkCapture(input, modality) {
+  // Génération : annule toute vérification précédente encore en vol (image changée,
+  // même nom de fichier rechoisi, OU formulaire réinitialisé après un enrôlement
+  // réussi). Évite toute « Échec » résiduelle sous les images.
+  const gen = input._gen = (input._gen || 0) + 1;
   const file = input.files[0];
   if (!file) return setState(input, "", "");
   if (!file.size || file.size > 10 * 1024 * 1024) {
     input.value = ""; return setState(input, "err", "Fichier vide ou supérieur à 10 Mo");
   }
   setState(input, "busy", "Vérification…");
-  const token = input.value;  // ignore un résultat périmé si l'image a changé entre-temps
   const body = new FormData();
   body.set("modality", modality); body.set("file", file);
   try {
     const data = await call("/captures/check", body);
-    if (input.value !== token) return;
+    if (input._gen !== gen) return;
     setState(input, data.status === "ok" ? "ok" : "err", data.reason);
   } catch (e) {
-    if (input.value === token) setState(input, "err", e.message);
+    if (input._gen === gen) setState(input, "err", e.message);
   }
 }
 function wireCapture(id, modality) {
@@ -141,7 +155,9 @@ function wireCapture(id, modality) {
 }
 wireCapture("enr_face", "face"); wireCapture("enr_finger", "fingerprint");
 wireCapture("em_face", "face"); wireCapture("em_finger", "fingerprint");
-function clearCaptureStates(...ids) { for (const id of ids) setState(el(id), "", ""); }
+function clearCaptureStates(...ids) {
+  for (const id of ids) { const i = el(id); i._gen = (i._gen || 0) + 1; setState(i, "", ""); }
+}
 
 action("choices", async () => {
   const summary = checked("summary_consent");

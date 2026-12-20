@@ -10,6 +10,8 @@ BioHash) circulent ; aucune image n'est stockée.
 """
 from __future__ import annotations
 
+import threading
+
 import numpy as np
 
 from backend.app.biometrics.fingerprint import (
@@ -31,11 +33,21 @@ class BiometricExtractors:
         # face_extractor(image_bytes, mime) -> np.ndarray(512) ; None => chargé à la demande.
         self._face_extractor = face_extractor
         self._face_engine = None
+        self._face_lock = threading.Lock()
 
     def _ensure_face_engine(self):
         if self._face_extractor is not None:
             return
-        if self._face_engine is None:
+        # Verrou : sous un vrai serveur, deux requêtes concurrentes (contrôle de
+        # capture visage + enrôlement) peuvent déclencher le PREMIER chargement de
+        # FaceNet en même temps. Sans verrou, le moteur se construisait deux fois en
+        # parallèle et une requête pouvait échouer pendant que l'autre réussissait
+        # (« Échec » au contrôle alors que l'enrôlement passe). On ne charge qu'une fois.
+        if self._face_engine is not None:
+            return
+        with self._face_lock:
+            if self._face_engine is not None:
+                return
             try:
                 from backend.app.biometrics.face import (
                     FaceEngine,  # import torch paresseux
