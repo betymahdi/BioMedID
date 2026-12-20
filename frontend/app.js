@@ -7,6 +7,8 @@ const checked = id => el(id).checked;
 const show = (id, visible) => { el(id).hidden = !visible; };
 const write = (id, text) => { el(id).textContent = text; };
 const roles = { enrollment_agent:"enroll", emergency_agent:"emergency", doctor:"doctor", admin:"admin", auditor:"auditor" };
+// Nom lisible du rôle connecté, affiché dans l'en-tête.
+const roleNames = { enrollment_agent:"Enregistrement", emergency_agent:"Urgences", doctor:"Médecin", admin:"Administration", auditor:"Activité" };
 const outcomes = { candidat_non_confirme:"Identité candidate non confirmée", non_concluant:"Résultat non concluant",
   desaccord:"Désaccord entre les modalités", ambigu:"Résultat ambigu" };
 let TOKEN, PARTIAL, patient, currentCase, reviewCase, expiration, hideTimer;
@@ -91,7 +93,7 @@ action("mfa-form", async () => {
   const data = await call("/auth/mfa/verify", {code}, "POST", PARTIAL);
   PARTIAL = null;
   TOKEN = data.token;
-  write("session", data.staff_id);
+  write("session", (roleNames[data.role] || "") + " · " + data.staff_id);
   show("login", false); show("logout", true); show(roles[data.role], true);
   if (data.role === "emergency_agent") el("em_arrived").value = nowLocal();
   if (data.role === "doctor") { pollInbox(); inboxPoll = setInterval(pollInbox, 3000); }

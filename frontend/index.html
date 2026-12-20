@@ -3,22 +3,31 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BioMed-ID · Urgences</title>
+  <title>BioMed-ID · Identification du patient en urgence</title>
   <link rel="stylesheet" href="/static/style.css">
   <script defer src="/static/app.js"></script>
 </head>
 <body>
 <header>
-  <h1><span aria-hidden="true">✚</span> BioMed-ID</h1>
-  <span class="badge">Simulation · Casablanca</span>
+  <h1 class="brand">
+    <span class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22"><path d="M10 2h4v6h6v4h-6v6h-4v-6H4V8h6z"/></svg>
+    </span>
+    BioMed-ID
+  </h1>
   <span id="session"></span>
   <button id="logout" class="secondary" hidden>Se déconnecter</button>
 </header>
 <main>
-  <p class="sub">Hôpital fictif. Identification 1:N. Les soins continuent même sans résultat. Toute identité proposée reste à confirmer.</p>
+  <p class="sub">Identification du patient en urgence. Les soins continuent même sans résultat. Toute identité proposée reste à confirmer par l’équipe médicale.</p>
 
   <section id="login" class="card">
-    <h2>Connexion</h2>
+    <h2 class="with-icon">
+      <span class="h-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 1a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-9a2 2 0 0 0-2-2h-1V6a5 5 0 0 0-5-5zm-3 8V6a3 3 0 0 1 6 0v3z"/></svg>
+      </span>
+      Connexion
+    </h2>
     <form id="login-form">
       <label>Identifiant professionnel<input id="staff_id" autocomplete="username" required></label>
       <label>Mot de passe<input id="password" type="password" autocomplete="current-password" required></label>
@@ -31,21 +40,25 @@
   </section>
 
   <section id="enroll" class="tab" hidden>
-    <h2>Enrôlement du patient</h2>
+    <h2>Enregistrement du patient</h2>
+    <ol class="steps">
+      <li><span class="step-n">1</span> Information et accord</li>
+      <li><span class="step-n">2</span> Photos et alertes</li>
+    </ol>
     <form id="choices" class="card">
-      <h3>1 · Information et accord</h3>
-      <p class="muted">Seul cet hôpital compare visage et empreinte en urgence. Les images ne sont pas conservées : seules des références chiffrées le sont, jusqu’au retrait. Le patient peut à tout moment revoir ses choix ou tout faire supprimer.</p>
+      <h3>Information et accord</h3>
+      <p class="muted">Seul cet hôpital compare visage et empreinte en urgence. Les photos ne sont pas conservées : seules des données chiffrées le sont, jusqu’au retrait. Le patient peut à tout moment revoir ses choix ou tout faire supprimer.</p>
       <label><input type="checkbox" id="identity_checked" required> Identité vérifiée</label>
       <label><input type="checkbox" id="informed" required> Notice remise au patient</label>
       <fieldset><legend>Le patient accepte :</legend>
-        <label><input type="checkbox" id="consent" required> L’enrôlement biométrique</label>
+        <label><input type="checkbox" id="consent" required> L’enregistrement de son visage et de son empreinte</label>
         <label><input type="checkbox" id="emergency_consent"> La recherche en urgence</label>
         <label><input type="checkbox" id="summary_consent"> Le partage des alertes vitales au médecin</label>
       </fieldset>
       <button>Enregistrer</button>
     </form>
     <form id="enroll-form" class="card" hidden>
-      <h3>2 · Captures et alertes</h3>
+      <h3>Photos et alertes</h3>
       <p id="pending"></p>
       <div class="grid">
         <label>Visage<input type="file" id="enr_face" name="face" accept="image/png,image/jpeg,image/webp"></label>
@@ -58,8 +71,8 @@
         <label>Traitements<input name="treatments" maxlength="200"></label>
         <label>Autres alertes<input id="vital_alerts" name="vital_alerts" maxlength="200"></label>
       </fieldset>
-      <p class="muted">Exemples fictifs. Une capture au minimum. 10 Mo par image.</p>
-      <div class="row"><button>Enrôler</button><button type="button" id="cancel-enroll" class="secondary">Annuler et retirer</button></div>
+      <p class="muted">Une photo au minimum. 10 Mo par image.</p>
+      <div class="row"><button>Enregistrer les photos</button><button type="button" id="cancel-enroll" class="secondary">Annuler et retirer</button></div>
     </form>
     <form class="card" id="rights">
       <h3>Droits du patient</h3>
@@ -69,10 +82,14 @@
   </section>
 
   <section id="emergency" class="tab" hidden>
-    <h2>Urgence</h2>
+    <h2>Dossier d’urgence</h2>
+    <ol class="steps">
+      <li><span class="step-n">1</span> Ouvrir le dossier</li>
+      <li><span class="step-n">2</span> Recherche</li>
+    </ol>
     <div class="grid">
       <div class="card">
-        <h3>1 · Ouvrir le dossier</h3>
+        <h3>Ouvrir le dossier</h3>
         <form id="case-form">
           <label>Motif d’ouverture<input id="em_reason" maxlength="200" required placeholder="Ex. : patient inconscient, sans papiers"></label>
           <label>Heure d’arrivée<input id="em_arrived" type="datetime-local"></label>
@@ -82,14 +99,14 @@
         <p id="auth-status" class="muted">Ouvrez un dossier. La demande part au médecin.</p>
       </div>
       <form id="search" class="card">
-        <h3>2 · Recherche</h3>
-        <p id="validity" class="muted">La capture s’ouvre dès que le médecin autorise. Aucun code à saisir.</p>
+        <h3>Recherche</h3>
+        <p id="validity" class="muted">La recherche s’ouvre dès que le médecin autorise. Aucun code à saisir.</p>
         <fieldset id="capture" disabled>
           <label>Visage<input type="file" id="em_face" name="face" accept="image/png,image/jpeg,image/webp"></label>
           <label>Empreinte<input type="file" id="em_finger" name="fingerprint" accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff"></label>
-          <p class="muted">Captures fictives. 10 Mo par image.</p>
-          <label><input type="checkbox" id="degraded"> Une seule capture (mode dégradé)</label>
-          <label id="why" hidden>Fiabilité réduite. Motif de la modalité absente
+          <p class="muted">Une photo au minimum. 10 Mo par image.</p>
+          <label><input type="checkbox" id="degraded"> Une seule photo disponible</label>
+          <label id="why" hidden>Fiabilité réduite. Motif de la photo manquante
             <input id="degraded_reason" name="degraded_reason" maxlength="200" disabled>
           </label>
           <button>Lancer la recherche</button>
@@ -100,6 +117,10 @@
 
   <section id="doctor" class="tab" hidden>
     <h2>Décisions du médecin</h2>
+    <ol class="steps">
+      <li><span class="step-n">1</span> Autoriser</li>
+      <li><span class="step-n">2</span> Résultat</li>
+    </ol>
     <div class="card" id="inbox">
       <h3>À autoriser</h3>
       <p class="muted">Demandes de votre hôpital. Mise à jour toutes les 3 secondes. Cliquez une demande pour l’examiner.</p>
@@ -113,7 +134,7 @@
     <div id="decisions" hidden>
       <div class="grid">
         <form class="card" id="authorize">
-          <h3>1 · Autoriser</h3>
+          <h3>Autoriser la recherche</h3>
           <div class="readout"><span class="readout-label">Agent qui a ouvert le dossier</span><p id="doc_agent" class="readout-value"></p></div>
           <div class="readout"><span class="readout-label">Motif de l’agent</span><p id="doc_opening" class="readout-value"></p></div>
           <label>Vos précisions de médecin (facultatif)<input id="doc_reason" maxlength="500" placeholder="N’efface pas le motif de l’agent"></label>
@@ -125,7 +146,7 @@
           <p id="authorization"></p>
         </form>
         <div class="card">
-          <h3>2 · Résultat</h3>
+          <h3>Résultat</h3>
           <button id="refresh" class="secondary">Actualiser</button>
           <p id="decision"></p>
           <form id="summary" hidden>
@@ -140,9 +161,9 @@
       </div>
       <div class="grid">
         <div class="card" id="no-biometrics">
-          <h3>Poursuivre sans biométrie</h3>
+          <h3>Poursuivre sans identification</h3>
           <p class="muted">Ferme la recherche. Les soins continuent selon la procédure habituelle de l’hôpital.</p>
-          <button type="button" id="skip-biometrics" class="secondary">Poursuivre sans biométrie</button>
+          <button type="button" id="skip-biometrics" class="secondary">Poursuivre sans identification</button>
         </div>
         <form class="card" id="followup" hidden>
           <h3>Au réveil</h3>
@@ -165,7 +186,7 @@
         <button>Modifier</button>
       </form>
       <form id="references" class="card">
-        <h3>Références du patient</h3>
+        <h3>Données du patient</h3>
         <label>Identifiant patient<input id="adm_patient" required></label>
         <label>Action<select id="adm_action"><option value="suspend">Suspendre</option><option value="reactivate">Réactiver</option><option value="revoke">Supprimer</option></select></label>
         <button>Appliquer</button>
@@ -174,11 +195,12 @@
   </section>
 
   <section id="auditor" class="tab card" hidden>
-    <h2>Journal d’audit</h2>
+    <h2>Journal d’activité</h2>
     <button id="audit">Vérifier et lire</button>
     <div id="events"></div>
   </section>
   <p id="out" role="status" tabindex="-1" hidden></p>
+  <footer class="site-footer">Prototype académique ENSET</footer>
 </main>
 </body>
 </html>
